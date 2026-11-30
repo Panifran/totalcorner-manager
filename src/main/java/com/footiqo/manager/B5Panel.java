@@ -130,6 +130,7 @@ public final class B5Panel extends JPanel {
         p.setProperty("archive", archive.getText().trim());
         p.setProperty("publishedIds", publishedIds.getText().trim());
         p.setProperty("exportIds", exportIds.getText().trim());
+        p.setProperty("current",current.getText().trim());
         return p;
     }
 

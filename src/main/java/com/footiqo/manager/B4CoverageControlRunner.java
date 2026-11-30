@@ -1,6 +1,7 @@
 package com.footiqo.manager;
 
 import java.sql.*;
+import java.time.LocalDate;
 import java.util.*;
 
 /** B4: consulta de estado de cobertura (solo lectura), conforme al SQL de la guia operativa. */
@@ -28,7 +29,10 @@ public final class B4CoverageControlRunner {
             for(String arg:args){int i=arg.indexOf('=');if(!arg.startsWith("--")||i<3||opts.put(arg.substring(2,i),arg.substring(i+1))!=null)
                 throw new IllegalArgumentException("Argumento invalido/duplicado");}
             List<String> ids=B11ControlRunner.parseIds(new String[]{"--league-ids="+required(opts,"league-ids")});
-            if(opts.size()!=1)throw new IllegalArgumentException("Parametros B4 no reconocidos");
+            for(String key:opts.keySet())if(!"league-ids".equals(key)&&!"from-date".equals(key))
+                throw new IllegalArgumentException("Parametro B4 no reconocido: "+key);
+            String fromDate=null;
+            if(opts.containsKey("from-date"))fromDate=LocalDate.parse(required(opts,"from-date")).toString()+" 00:00:00";
             String password=System.getenv("TOTALCORNER_DB_PASSWORD");
             if(password==null||password.isEmpty())throw new IllegalArgumentException("Falta TOTALCORNER_DB_PASSWORD");
             Class.forName("com.mysql.cj.jdbc.Driver");
@@ -45,6 +49,8 @@ public final class B4CoverageControlRunner {
                 try(PreparedStatement st=db.prepareStatement(sql(ids.size()))) {
                     st.setQueryTimeout(180);
                     int i=1;for(String id:ids)st.setString(i++,id);
+                    st.setString(i++,fromDate);
+                    st.setString(i++,fromDate);
                     for(String id:ids)st.setString(i++,id);
                     int rows=0;long pending=0,updated=0,total=0,ready=0,waiting=0,blocked=0;
                     try(ResultSet rs=st.executeQuery()) {
@@ -105,6 +111,7 @@ public final class B4CoverageControlRunner {
             "JOIN tc_match tm ON tm.league_id=l.tc_league_pk " +
             "JOIN tc_match_link tl ON tl.tc_match_pk=tm.id AND tl.review_status='VERIFIED' " +
             "JOIN ls_match lm ON lm.id=tl.ls_match_id AND lm.pendingFinalResult=b'0' " +
+            "AND (? IS NULL OR lm.matchDate >= CAST(? AS DATETIME)) " +
             "JOIN tc_cov_scope_season sc " +
             "ON sc.ls_league_season_id=lm.lsLeague_season_id AND sc.enabled=1 " +
             "LEFT JOIN tc_cov_match c ON c.ls_match_id=lm.id " +

@@ -87,15 +87,48 @@ public final class A63ManualMatchRunner {
                 Object h=r.getObject("home_goals"),a=r.getObject("away_goals");m.hasScore=h!=null&&a!=null;m.score=scores(h,a);
                 if(m.hasScore){m.hg=((Number)h).intValue();m.ag=((Number)a).intValue();}out.add(m);}}}return out;
     }
-    private static Map<Long,Long> loadTeams(Connection db,String league)throws SQLException{
-        Map<Long,Long> out=new HashMap<Long,Long>();
-        String sql="SELECT tl.tc_team_pk,tl.ls_team_id FROM tc_team_link tl JOIN ("
-          +"SELECT m.home_team_id AS id FROM tc_match m JOIN tc_league l ON l.id=m.league_id WHERE l.tc_league_id=? "
-          +"UNION SELECT m.away_team_id AS id FROM tc_match m JOIN tc_league l ON l.id=m.league_id WHERE l.tc_league_id=?) scoped ON scoped.id=tl.tc_team_pk "
-          +"WHERE tl.review_status='VERIFIED'";
-        try(PreparedStatement p=db.prepareStatement(sql)){p.setString(1,league);p.setString(2,league);
-            try(ResultSet r=p.executeQuery()){while(r.next()){long tc=r.getLong(1),ls=r.getLong(2);Long old=out.putIfAbsent(tc,ls);
-                if(old!=null&&old.longValue()!=ls)throw new SQLException("Mapping TC contradictorio dentro de liga TC="+league+" para equipo "+tc);}}}return out;
+    // Los enlaces tc_team_link son globales. Al revisar una liga concreta
+    // solo se pueden utilizar equipos LS que hayan disputado ESA liga LS.
+    // Una ambiguedad autentica dentro de la liga no debe abortar el informe:
+    // se omite ese equipo y todos sus candidatos quedan pendientes de revision.
+    private static Map<Long,Long> loadTeams(Connection db,long lsLeague,String tcLeague)throws SQLException{
+        String sql="SELECT lk.tc_team_pk,lk.ls_team_id FROM tc_team_link lk "
+            +"JOIN (SELECT m.home_team_id AS tc_team_pk FROM tc_match m "
+            +"JOIN tc_league l ON l.id=m.league_id WHERE l.tc_league_id=? "
+            +"UNION SELECT m.away_team_id AS tc_team_pk FROM tc_match m "
+            +"JOIN tc_league l ON l.id=m.league_id WHERE l.tc_league_id=?) tc_scoped "
+            +"ON tc_scoped.tc_team_pk=lk.tc_team_pk "
+            +"JOIN (SELECT m.lsHomeTeam_id AS ls_team_id FROM ls_match m "
+            +"JOIN ls_league_season s ON s.id=m.lsLeague_season_id WHERE s.league_id=? "
+            +"UNION SELECT m.lsAwayTeam_id AS ls_team_id FROM ls_match m "
+            +"JOIN ls_league_season s ON s.id=m.lsLeague_season_id WHERE s.league_id=?) ls_scoped "
+            +"ON ls_scoped.ls_team_id=lk.ls_team_id "
+            +"WHERE lk.review_status='VERIFIED'";
+        Map<Long,Set<Long>> grouped=new TreeMap<Long,Set<Long>>();
+        try(PreparedStatement p=db.prepareStatement(sql)){
+            p.setString(1,tcLeague);p.setString(2,tcLeague);
+            p.setLong(3,lsLeague);p.setLong(4,lsLeague);
+            p.setQueryTimeout(120);
+            try(ResultSet r=p.executeQuery()){
+                while(r.next()){
+                    long tc=r.getLong(1),ls=r.getLong(2);
+                    grouped.computeIfAbsent(tc,k->new TreeSet<Long>()).add(ls);
+                }
+            }
+        }
+        Map<Long,Long> out=new HashMap<Long,Long>();int conflicts=0;
+        for(Map.Entry<Long,Set<Long>> entry:grouped.entrySet()){
+            if(entry.getValue().size()==1)out.put(entry.getKey(),entry.getValue().iterator().next());
+            else {
+                conflicts++;
+                System.out.println("A63_MAPPING_CONFLICT\tTC_LIGA="+tcLeague+
+                    "\tLS_LIGA="+lsLeague+"\tTC_TEAM="+entry.getKey()+
+                    "\tLS_IDS="+entry.getValue()+"\tOMITIDO_REVISAR");
+            }
+        }
+        System.out.println("A63_TEAM_MAPPINGS\tTC_LIGA="+tcLeague+"\tLS_LIGA="+lsLeague+
+            "\tVERIFIED_UNICOS="+out.size()+"\tCONFLICTOS="+conflicts);
+        return out;
     }
     private static void loadBlocked(Connection db,long lsLeague,String tcLeague,Set<Long> blockedLs,Set<Long> blockedTc)throws SQLException{
         String sql="SELECT x.ls_match_id,x.tc_match_pk FROM tc_match_link x JOIN ls_match lm ON lm.id=x.ls_match_id "
@@ -130,7 +163,7 @@ public final class A63ManualMatchRunner {
     private static Report report(Connection db,long lsLeague,String tcLeague,String from,String to,int tolerance,int maxProposals)throws SQLException{
         dates(db,from,to);
         List<Match> ls=loadLs(db,lsLeague,from,to),tc=loadTc(db,tcLeague,from,to,tolerance);
-        Map<Long,Long> teams=loadTeams(db,tcLeague);
+        Map<Long,Long> teams=loadTeams(db,lsLeague,tcLeague);
         Set<Long> blockedLs=new HashSet<Long>(),blockedTc=new HashSet<Long>();loadBlocked(db,lsLeague,tcLeague,blockedLs,blockedTc);
         Report out=new Report();out.lsPending=ls.size();out.tcPending=tc.size();Set<Long> tcWithPair=new HashSet<Long>();
         // Unicidad global, no solo entre los primeros maxProposals mostrados.

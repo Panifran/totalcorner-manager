@@ -80,8 +80,10 @@ public final class B3ControlRunner {
             " AND NOT EXISTS (SELECT 1 FROM tc_match_link link JOIN ls_match fm ON fm.id=link.ls_match_id"+
             " WHERE link.tc_match_pk=m.id AND link.review_status='VERIFIED'"+
             " AND (fm.pendingFinalResult IS NULL OR fm.pendingFinalResult<>b'0'))"+
-            " AND m.kickoff_utc IS NOT NULL AND m.kickoff_utc<UTC_TIMESTAMP(3)"+
-            " AND m.kickoff_utc>=CAST(? AS DATETIME) AND m.kickoff_utc<CAST(? AS DATETIME)"+
+            " AND EXISTS (SELECT 1 FROM tc_match_link lk_fecha JOIN ls_match fm_fecha ON fm_fecha.id=lk_fecha.ls_match_id"+
+            " WHERE lk_fecha.tc_match_pk=m.id AND lk_fecha.review_status='VERIFIED'"+
+            " AND fm_fecha.pendingFinalResult=b'0' AND fm_fecha.matchDate<=CONVERT_TZ(UTC_TIMESTAMP(3),'+00:00','Europe/Madrid')"+
+            " AND fm_fecha.matchDate>=CAST(? AS DATETIME) AND fm_fecha.matchDate<CAST(? AS DATETIME))"+
             " AND NOT EXISTS (SELECT 1 FROM tc_match_link link JOIN tc_match_exception ex"+
             " ON ex.ls_match_id=link.ls_match_id WHERE link.tc_match_pk=m.id"+
             " AND link.review_status='VERIFIED' AND ex.is_active=1 AND ex.exception_code='NOT_FOUND_IN_TC')"+

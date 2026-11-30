@@ -65,31 +65,48 @@ public final class A61MatchPreviewRunner {
             }}
         }return out;
     }
-    // A6.1 se ejecuta para UNA liga. No deben bloquearla enlaces incompatibles de
-    // equipos que solo aparecen en otras ligas (p. ej., TC team PK=1 no pertenece a MLS).
+    // A6.1 compara una sola liga TC contra UNA liga LS. Los mappings VERIFIED
+    // son globales; no se deben mezclar equipos LS de otras competiciones.
+    // Misma restriccion por liga LS utilizada en A5.1 (solo lectura).
     private static final String VERIFIED_TEAMS_SQL =
         "SELECT lk.tc_team_pk,lk.ls_team_id FROM tc_team_link lk "
         +"JOIN (SELECT m.home_team_id AS tc_team_pk FROM tc_match m "
         +"JOIN tc_league l ON l.id=m.league_id WHERE l.tc_league_id=? "
         +"UNION SELECT m.away_team_id AS tc_team_pk FROM tc_match m "
-        +"JOIN tc_league l ON l.id=m.league_id WHERE l.tc_league_id=?) scoped "
-        +"ON scoped.tc_team_pk=lk.tc_team_pk WHERE lk.review_status='VERIFIED'";
-    private static Map<Long,Long> verifiedTeams(Connection db,String tcLeague)throws SQLException{
-        Map<Long,Long> out=new HashMap<Long,Long>();
+        +"JOIN tc_league l ON l.id=m.league_id WHERE l.tc_league_id=?) tc_scoped "
+        +"ON tc_scoped.tc_team_pk=lk.tc_team_pk "
+        +"JOIN (SELECT m.lsHomeTeam_id AS ls_team_id FROM ls_match m "
+        +"JOIN ls_league_season s ON s.id=m.lsLeague_season_id WHERE s.league_id=? "
+        +"UNION SELECT m.lsAwayTeam_id AS ls_team_id FROM ls_match m "
+        +"JOIN ls_league_season s ON s.id=m.lsLeague_season_id WHERE s.league_id=?) ls_scoped "
+        +"ON ls_scoped.ls_team_id=lk.ls_team_id WHERE lk.review_status='VERIFIED'";
+
+    private static Map<Long,Long> verifiedTeams(Connection db,String tcLeague,long lsLeague)throws SQLException{
+        // No escoger arbitrariamente el primero si hay varios LS para un TC.
+        // Esos equipos quedan fuera del matching automatico, sin bloquear la liga.
+        Map<Long,Set<Long>> candidates=new TreeMap<Long,Set<Long>>();
         try(PreparedStatement p=db.prepareStatement(VERIFIED_TEAMS_SQL)){
-            p.setString(1,tcLeague);
-            p.setString(2,tcLeague);
+            p.setString(1,tcLeague);p.setString(2,tcLeague);
+            p.setLong(3,lsLeague);p.setLong(4,lsLeague);
+            p.setQueryTimeout(240);
             try(ResultSet r=p.executeQuery()){
                 while(r.next()){
                     long tcTeam=r.getLong(1),lsTeam=r.getLong(2);
-                    Long previous=out.putIfAbsent(tcTeam,lsTeam);
-                    if(previous!=null&&previous.longValue()!=lsTeam)
-                        throw new SQLException("Mapping TC contradictorio DENTRO de liga TC="
-                            +tcLeague+" para tc_team_pk="+tcTeam+" (LS="+previous+" y LS="+lsTeam+")");
+                    candidates.computeIfAbsent(tcTeam,k->new TreeSet<Long>()).add(lsTeam);
                 }
             }
         }
-        System.out.println("A61_TEAM_MAPPINGS\t"+out.size()+"\tTC_LIGA="+tcLeague);
+        Map<Long,Long> out=new HashMap<Long,Long>();int conflicts=0;
+        for(Map.Entry<Long,Set<Long>> e:candidates.entrySet()){
+            if(e.getValue().size()==1)out.put(e.getKey(),e.getValue().iterator().next());
+            else {
+                conflicts++;
+                System.out.println("A61_MAPPING_CONFLICT\tTC_LIGA="+tcLeague+"\tLS_LIGA="+lsLeague+
+                    "\tTC_TEAM="+e.getKey()+"\tLS_IDS="+e.getValue()+"\tOMITIDO_AUTOENLACE");
+            }
+        }
+        System.out.println("A61_TEAM_MAPPINGS\t"+out.size()+"\tTC_LIGA="+tcLeague+
+            "\tLS_LIGA="+lsLeague+"\tCONFLICTOS="+conflicts);
         return out;
     }
     private static void loadLinksQuery(Connection db,String sql,Object value,Map<Long,List<Link>> byTc,Map<Long,List<Link>> byLs)throws SQLException{
@@ -181,7 +198,8 @@ public final class A61MatchPreviewRunner {
             if(!"\"x,y\"".equals(csv("x,y")))throw new AssertionError("A61 CSV coma");
             if(!VERIFIED_TEAMS_SQL.contains("l.tc_league_id=?") ||
                !VERIFIED_TEAMS_SQL.contains("UNION") ||
-               !VERIFIED_TEAMS_SQL.contains("lk.review_status='VERIFIED'"))
+               !VERIFIED_TEAMS_SQL.contains("lk.review_status='VERIFIED'") ||
+               !VERIFIED_TEAMS_SQL.contains("s.league_id=?"))
                 throw new AssertionError("A61 equipo VERIFIED filtrado por liga TC");
             System.out.println("A61_SELF_TEST_OK | Java8 | CSV coma | solo SELECT");return;
         }
@@ -205,7 +223,7 @@ public final class A61MatchPreviewRunner {
                 if(!r.next()||r.getString(1)==null)throw new SQLException("CONVERT_TZ Europe/Madrid no funciona en MySQL");
             }
             List<Ls> matches=loadLs(db,ls,from,to);List<Tc> fixtures=loadTc(db,tc,from,to,tolerance);
-            Map<Long,Long> teams=verifiedTeams(db,tc);
+            Map<Long,Long> teams=verifiedTeams(db,tc,ls);
             Map<Long,List<Link>> byTc=new HashMap<Long,List<Link>>(),byLs=new HashMap<Long,List<Link>>();
             loadLinksQuery(db,"SELECT lk.tc_match_pk,lk.ls_match_id,lk.review_status FROM tc_match_link lk "
                  +"JOIN tc_match t ON t.id=lk.tc_match_pk JOIN tc_league l ON l.id=t.league_id WHERE l.tc_league_id=?",tc,byTc,byLs);

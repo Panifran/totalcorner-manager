@@ -100,8 +100,40 @@ public final class NewLeaguePanel extends JPanel {
         new Object[]{"Enlazar", "TC PK", "Equipo TC", "LS ID", "Equipo Footiqo", "Partidos", "Evaluacion"},0) {
         private static final long serialVersionUID=1L;
         @Override public Class<?> getColumnClass(int c){return c==0?Boolean.class:String.class;}
-        @Override public boolean isCellEditable(int r,int c){return c==0 &&
-            ("CANDIDATO_CON_EVIDENCIA".equals(getValueAt(r,6))||"POSIBLES_ALIAS_TC_REVISAR".equals(getValueAt(r,6)));}
+        @Override public boolean isCellEditable(int r,int c){
+            if(c!=0)return false;
+            String category=String.valueOf(getValueAt(r,6));
+            if("CANDIDATO_CON_EVIDENCIA".equals(category)||"POSIBLES_ALIAS_TC_REVISAR".equals(category))return true;
+            if(!"AMBIGUO_REVISAR".equals(category))return false;
+            try{return Integer.parseInt(String.valueOf(getValueAt(r,5)))>=3;}
+            catch(NumberFormatException ex){return false;}
+        }
+        @Override public void setValueAt(Object value,int r,int c){
+            if(c==0 && Boolean.TRUE.equals(value) && "AMBIGUO_REVISAR".equals(getValueAt(r,6))){
+                String tcPk=String.valueOf(getValueAt(r,1));
+                for(int i=0;i<getRowCount();i++){
+                    if(i!=r && tcPk.equals(String.valueOf(getValueAt(i,1))) && Boolean.TRUE.equals(getValueAt(i,0))){
+                        JOptionPane.showMessageDialog(NewLeaguePanel.this,
+                            "El equipo TC " + tcPk + " ya tiene otro candidato marcado.\n"+
+                            "Desmarcalo antes de seleccionar una alternativa.",
+                            "A5.3: no duplicar equipo TC",JOptionPane.WARNING_MESSAGE);
+                        return;
+                    }
+                }
+                String message="CANDIDATO AMBIGUO - SELECCION MANUAL\n\n"
+                    +"Equipo TC: "+getValueAt(r,2)+" (PK "+tcPk+")\n"
+                    +"Equipo LS: "+getValueAt(r,4)+" (ID "+getValueAt(r,3)+")\n"
+                    +"Partidos coincidentes: "+getValueAt(r,5)+"\n\n"
+                    +"A5.2 ha encontrado otro posible equipo LS para este mismo TC.\n"
+                    +"Confirma SOLO si has revisado la identidad correcta.\n"
+                    +"Despues deberas simular y confirmar; no se escribe SQL ahora.\n\n"
+                    +"¿Marcar esta correspondencia para revision/aplicacion?";
+                if(JOptionPane.showConfirmDialog(NewLeaguePanel.this,message,
+                        "A5.3: seleccionar ambiguo revisado",JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+            }
+            super.setValueAt(value,r,c);
+        }
     };
     private final JTable a53Table = new JTable(a53TableModel);
     private final JButton previewA61 = new JButton("1. Previsualizar partidos A6.1 y generar CSV");
@@ -1724,15 +1756,20 @@ public final class NewLeaguePanel extends JPanel {
             String csv=a52Csv();java.nio.file.Path file=Paths.get(csv);
             Map<String,String[]> rows=A53TeamLinksRunner.loadCsv(file);
             a53LoadedKey="";a53TableModel.setRowCount(0);
-            int strong=0,alias=0,other=0;
+            int strong=0,alias=0,manual=0,other=0;
             for(String[] v:rows.values()){
                 a53TableModel.addRow(new Object[]{false,v[0],v[2],v[3],v[4],v[5],v[8]});
                 if("CANDIDATO_CON_EVIDENCIA".equals(v[8]))strong++;
-                else if("POSIBLES_ALIAS_TC_REVISAR".equals(v[8]))alias++;else other++;
+                else if("POSIBLES_ALIAS_TC_REVISAR".equals(v[8]))alias++;
+                else if("AMBIGUO_REVISAR".equals(v[8])){
+                    try {if(Integer.parseInt(v[5])>=3)manual++;else other++;}
+                    catch(NumberFormatException ex){other++;}
+                } else other++;
             }
             a53LoadedCsv=csv;a53LoadedScope=a52Scope();a53LoadedKey=key();a53PreviewSignature="";
-            a53Summary.setText("CSV cargado: evidencia="+strong+" | alias="+alias+" | otros no seleccionables="+other+"."
-               +" Revisa individualmente los alias.");
+            a53Summary.setText("CSV cargado: evidencia="+strong+" | alias="+alias+
+                " | ambiguos seleccionables manualmente="+manual+" | otros no seleccionables="+other+
+                ". Para ambiguos, marca SOLO el LS correcto y confirma la revision.");
             note("=== A5.3 CSV CARGADO (NO SQL): "+file+" ===");
         }catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage(),"A5.3 CSV",JOptionPane.ERROR_MESSAGE);}
         refresh();
@@ -1756,6 +1793,8 @@ public final class NewLeaguePanel extends JPanel {
         if(Boolean.TRUE.equals(a53TableModel.getValueAt(i,0)))n++;return n;}
     private int a53AliasCount(){int n=0;for(int i=0;i<a53TableModel.getRowCount();i++)
         if(Boolean.TRUE.equals(a53TableModel.getValueAt(i,0))&&"POSIBLES_ALIAS_TC_REVISAR".equals(a53TableModel.getValueAt(i,6)))n++;return n;}
+    private int a53ManualCount(){int n=0;for(int i=0;i<a53TableModel.getRowCount();i++)
+        if(Boolean.TRUE.equals(a53TableModel.getValueAt(i,0))&&"AMBIGUO_REVISAR".equals(a53TableModel.getValueAt(i,6)))n++;return n;}
     private String a53Signature(){
         try {return key()+"|"+a53LoadedScope+"|"+a53LoadedCsv+"|"+
                  java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(
@@ -1788,7 +1827,7 @@ public final class NewLeaguePanel extends JPanel {
             if(apply){cmd.add("--audit="+audit);
                 if(JOptionPane.showConfirmDialog(this,
                     "Se insertaran "+a53SelectedCount()+" enlaces VERIFIED en tc_team_link, incluidos "
-                    +a53AliasCount()+" alias revisados.\n"
+                    +a53AliasCount()+" alias y "+a53ManualCount()+" candidatos ambiguos seleccionados manualmente.\n"
                     +"NO se modifica ls_match ni se reescriben enlaces existentes.\n"
                     +"Se validara MySQL antes del INSERT y se abortara ante conflictos.\n"
                     +"Has revisado CADA equipo seleccionado?",
@@ -1797,7 +1836,7 @@ public final class NewLeaguePanel extends JPanel {
             }
         }catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage(),"Bloque 01 A5.3",JOptionPane.ERROR_MESSAGE);return;}
         ownBusy=true;cancelled=false;setManagerBusy.accept(true);refresh();
-        note("=== A5.3 "+(apply?"APLICAR":"SIMULAR")+" | "+signature+" | seleccion="+a53SelectedCount()+" | alias="+a53AliasCount()+" ===");
+        note("=== A5.3 "+(apply?"APLICAR":"SIMULAR")+" | "+signature+" | seleccion="+a53SelectedCount()+" | alias="+a53AliasCount()+" | ambiguos_revisados="+a53ManualCount()+" ===");
         final Path logs=dir.resolve("target/totalcorner-manager-logs");
         new SwingWorker<A53Outcome,String>(){
             @Override protected A53Outcome doInBackground(){

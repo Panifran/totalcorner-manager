@@ -163,6 +163,7 @@ public final class TotalCornerManager extends JFrame {
     }
     private final JTabbedPane tabs = new JTabbedPane(); // Pestañas B dentro del bloque 02, indices historicos intactos
     private final JTabbedPane sections = new JTabbedPane(JTabbedPane.TOP);
+    private Block2SimplePanel simpleBlock2;
     private final WorkflowProgress progress = new WorkflowProgress(() -> runId.getText(), () -> chosenIds());
     private B5Panel b5Panel;
     private B6Panel b6Panel;
@@ -484,15 +485,19 @@ public final class TotalCornerManager extends JFrame {
             if(message.startsWith("B7 VERIFICADO"))markProgress("B7",WorkflowProgress.REVIEW,"SHA-256 remoto correcto; falta revisar la descarga web");
             else if(message.startsWith("B7 WEB CONFIRMADA"))markProgress("B7",WorkflowProgress.DONE,"Control remoto y descarga web comprobados manualmente");
         });
+        simpleBlock2=new Block2SimplePanel(() -> project.getText(),() -> java8.getText(),
+                () -> config.getText(),() -> b5Panel.publicationSettings(),
+                () -> busy,v -> setBusy(v));
         tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         sections.addTab("01 · Incorporar liga nueva",newLeaguePanel);
-        sections.addTab("02 · Actualizar ligas",tabs);
-        sections.addTab("03 · Auditoria LS/TC",new CoverageAuditPanel(() -> project.getText(), () -> java8.getText(), () -> busy, v -> setBusy(v)));
+        sections.addTab("02 · Procesos sencillos",simpleBlock2);
+        sections.addTab("03 · Herramientas avanzadas B1-B7",tabs);
+        sections.addTab("04 · Auditoria LS/TC",new CoverageAuditPanel(() -> project.getText(), () -> java8.getText(), () -> busy, v -> setBusy(v)));
         sections.addTab("Panel general · Estado",dashboardPanel);
         sections.addChangeListener(e -> {
             block2Inputs.setVisible(sections.getSelectedComponent()==tabs);
             pathsGroup.setVisible(sections.getSelectedComponent()!=dashboardPanel);
-            configRow.setVisible(sections.getSelectedComponent()==tabs);
+            configRow.setVisible(sections.getSelectedComponent()==tabs||sections.getSelectedComponent()==simpleBlock2);
             if(sections.getSelectedComponent()==dashboardPanel)dashboardPanel.refreshState();
             top.revalidate();top.repaint();
         });
@@ -510,9 +515,10 @@ public final class TotalCornerManager extends JFrame {
         }
         if (!config.getText().trim().isEmpty() && Files.isRegularFile(Paths.get(config.getText().trim())))
             loadLeagues(false);
-        sections.setSelectedComponent(dashboardPanel);
+        sections.setSelectedComponent(simpleBlock2);
         block2Inputs.setVisible(false);
-        pathsGroup.setVisible(false);
+        pathsGroup.setVisible(true);
+        configRow.setVisible(true);
         dashboardPanel.refreshState();
     }
 
@@ -606,6 +612,7 @@ public final class TotalCornerManager extends JFrame {
             });
             for (League league : items) leagueModel.addElement(league);
             if (!items.isEmpty()) leagues.setSelectionInterval(0, items.size() - 1);
+            if (simpleBlock2!=null) simpleBlock2.updateLeagues();
             status.setText("Cargadas " + items.size() + " competiciones TC (properties + asociaciones activas de Bloque 1). No cambia la publicacion comercial.");
         } catch (Exception e) {
             status.setText("No se pudieron cargar las ligas: " + e.getMessage());
