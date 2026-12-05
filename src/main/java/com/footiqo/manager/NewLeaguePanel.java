@@ -1729,13 +1729,19 @@ public final class NewLeaguePanel extends JPanel {
                        +" | ambiguos="+out.summary[5]+" | limitados="+out.summary[6]
                        +" | sin candidato="+out.summary[7]);
                     a52Path.setText("CSV: "+out.csv);
-                    if(Integer.parseInt(out.summary[1])>0 && Integer.parseInt(out.summary[2])>0){
-                        recordConfirmation("a52",LocalDateTime.now().toString());
-                        leagueHistory.setProperty("league."+encode(signature)+".a52.csv",out.csv);
-                        leagueHistory.setProperty("league."+encode(signature)+".a52.scope",a52Scope());
-                        saveState();
+                    // Un resultado valido con 0 propuestas tambien confirma A5.2.
+                    // Es habitual cuando todos los equipos ya estan VERIFIED en MySQL:
+                    // A5.3 debe poder reutilizarlos sin insertar nuevos mappings.
+                    recordConfirmation("a52",LocalDateTime.now().toString());
+                    leagueHistory.setProperty("league."+encode(signature)+".a52.csv",out.csv);
+                    leagueHistory.setProperty("league."+encode(signature)+".a52.scope",a52Scope());
+                    saveState();
+                    if(out.rows.isEmpty()){
+                        a52Summary.setText("0 propuestas nuevas | CSV validado. Si A5.1 tiene equipos VERIFIED, continua con A5.3 (0 INSERT).");
+                        note("== A5.2 CONFIRMADO: 0 propuestas nuevas; reutilizar mappings VERIFIED existentes en A5.3. ==");
+                    }else{
                         note("== A5.2 CSV GENERADO: revisar propuestas; NO se ha enlazado ningun equipo. ==");
-                    }else note("== A5.2 SIN PROPUESTAS: revisar rango, zona horaria y datos antes de confirmar. ==");
+                    }
                 }else{
                     String msg=cancelled?"Proceso interrumpido":out.error!=null?out.error:
                          "Resultado A5.2 incompleto (codigo "+out.exitCode+")";

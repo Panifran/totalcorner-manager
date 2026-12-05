@@ -326,7 +326,7 @@ public final class Block2SimplePanel extends JPanel {
                     while((line=r.readLine())!=null){
                         out.write(line);out.newLine();
                         if(result.output.size()<10000)result.output.add(line);
-                        if(line.contains("ERROR")||line.contains("B12_AUTO_INCOMPLETO")||line.contains("INCOMPLETO")||line.startsWith("A61_RESULT")||line.startsWith("A61_MAPPING_CONFLICT")||line.startsWith("A62_APPLIED")||line.startsWith("B3_DONE")||line.startsWith("B3_QUEUE_SUMMARY")||line.startsWith("B3_QUEUE_ISSUE")||line.startsWith("B4_DONE")||line.startsWith("FIN ")||line.startsWith("Partidos elegibles")||line.startsWith("Peticiones realizadas")||line.startsWith("B12_AUTO_CUBIERTO")||line.startsWith("B12_AUTO_WINDOW")||line.startsWith("B12_AUTO_ALERTA")||line.startsWith("HTTP 429")||line.startsWith("  AVISO_FECHA_TC_LS"))events.accept(line);
+                        if(line.startsWith("B12_EQUIVALENCIA_TC")||line.startsWith("B12_EQUIVALENCIAS_CSV")||line.startsWith("B12_REVISAR_PARTIDO")||line.startsWith("B12_REVISAR_EQUIPOS_CSV")||line.startsWith("B12_REVISAR_CSV_NO_GENERADO")||line.contains("ERROR")||line.contains("B12_AUTO_INCOMPLETO")||line.contains("INCOMPLETO")||line.startsWith("A61_RESULT")||line.startsWith("A61_MAPPING_CONFLICT")||line.startsWith("A62_APPLIED")||line.startsWith("B3_DONE")||line.startsWith("B3_QUEUE_SUMMARY")||line.startsWith("B3_QUEUE_ISSUE")||line.startsWith("B4_DONE")||line.startsWith("FIN ")||line.startsWith("Partidos elegibles")||line.startsWith("Peticiones realizadas")||line.startsWith("B12_AUTO_CUBIERTO")||line.startsWith("B12_AUTO_WINDOW")||line.startsWith("B12_AUTO_ALERTA")||line.startsWith("HTTP 429")||line.startsWith("  AVISO_FECHA_TC_LS"))events.accept(line);
                         if(line.contains("ERROR") || line.contains(" FAILED") || line.startsWith("Exception in thread") ||
                                 line.startsWith("B12_AUTO_INCOMPLETO") || line.startsWith("STOP:")){
                             result.failed=true;result.reason=line;
@@ -364,6 +364,22 @@ public final class Block2SimplePanel extends JPanel {
                 if(run.failed || !finish.contains("ligas_confirmadas=1/1"))
                     throw new IOException("Calendario sin cobertura confirmada: "+(run.reason.isEmpty()?finish:run.reason));
                 r.calendar="Verificado";
+                if (run.has("B12_REVISAR_PARTIDO")) {
+                    int count = 0;
+                    String csv = "";
+                    for (String line : run.output) {
+                        if (line.startsWith("B12_REVISAR_PARTIDO")) count++;
+                        if (line.startsWith("B12_REVISAR_EQUIPOS_CSV="))
+                            csv = line.substring("B12_REVISAR_EQUIPOS_CSV=".length());
+                    }
+                    r.calendar="Verificado / revisar equipos";
+                    issue(r,"REVISAR CALENDARIO",count+" partido(s) con equipos TC contradictorios; "
+                            + "se han omitido y el resto se ha actualizado. "
+                            + (csv.isEmpty()?"Consultar log B1.2":("CSV: " + csv)));
+                    events.accept("AVISO B1.2 liga " + l.id + ": " + count
+                            + " partido(s) con equipos TC cambiados. "
+                            + "Se conserva el registro original; revisar incidencias.");
+                }
             }
             private void links(Choice l,Path dir,Path exe,String cp,Path folder,boolean recent,
                                BufferedWriter out,Consumer<String> events,Result r)throws Exception{
