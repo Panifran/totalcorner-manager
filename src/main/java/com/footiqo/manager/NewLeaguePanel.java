@@ -104,33 +104,44 @@ public final class NewLeaguePanel extends JPanel {
             if(c!=0)return false;
             String category=String.valueOf(getValueAt(r,6));
             if("CANDIDATO_CON_EVIDENCIA".equals(category)||"POSIBLES_ALIAS_TC_REVISAR".equals(category))return true;
-            if(!"AMBIGUO_REVISAR".equals(category))return false;
-            try{return Integer.parseInt(String.valueOf(getValueAt(r,5)))>=3;}
+            if(!"AMBIGUO_REVISAR".equals(category)&&!"EVIDENCIA_LIMITADA_REVISAR".equals(category))return false;
+            try{return Integer.parseInt(String.valueOf(getValueAt(r,5)))>=1;}
             catch(NumberFormatException ex){return false;}
         }
         @Override public void setValueAt(Object value,int r,int c){
-            if(c==0 && Boolean.TRUE.equals(value) && "AMBIGUO_REVISAR".equals(getValueAt(r,6))){
+            if(c==0 && Boolean.TRUE.equals(value) && !Boolean.TRUE.equals(getValueAt(r,0))){
                 String tcPk=String.valueOf(getValueAt(r,1));
+                String category=String.valueOf(getValueAt(r,6));
+                int evidence=0;
+                try{evidence=Integer.parseInt(String.valueOf(getValueAt(r,5)));}
+                catch(NumberFormatException ex){return;}
+                // No seleccionar dos LS distintos para un mismo TC en un lote.
                 for(int i=0;i<getRowCount();i++){
                     if(i!=r && tcPk.equals(String.valueOf(getValueAt(i,1))) && Boolean.TRUE.equals(getValueAt(i,0))){
                         JOptionPane.showMessageDialog(NewLeaguePanel.this,
-                            "El equipo TC " + tcPk + " ya tiene otro candidato marcado.\n"+
-                            "Desmarcalo antes de seleccionar una alternativa.",
+                            "El equipo TC " + tcPk + " ya tiene otro candidato marcado.\n"
+                            +"Desmarcalo antes de seleccionar una alternativa.",
                             "A5.3: no duplicar equipo TC",JOptionPane.WARNING_MESSAGE);
                         return;
                     }
                 }
-                String message="CANDIDATO AMBIGUO - SELECCION MANUAL\n\n"
-                    +"Equipo TC: "+getValueAt(r,2)+" (PK "+tcPk+")\n"
-                    +"Equipo LS: "+getValueAt(r,4)+" (ID "+getValueAt(r,3)+")\n"
-                    +"Partidos coincidentes: "+getValueAt(r,5)+"\n\n"
-                    +"A5.2 ha encontrado otro posible equipo LS para este mismo TC.\n"
-                    +"Confirma SOLO si has revisado la identidad correcta.\n"
-                    +"Despues deberas simular y confirmar; no se escribe SQL ahora.\n\n"
-                    +"¿Marcar esta correspondencia para revision/aplicacion?";
-                if(JOptionPane.showConfirmDialog(NewLeaguePanel.this,message,
-                        "A5.3: seleccionar ambiguo revisado",JOptionPane.YES_NO_OPTION,
-                        JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+                boolean ambiguous="AMBIGUO_REVISAR".equals(category);
+                boolean lowEvidence=evidence<10 || "EVIDENCIA_LIMITADA_REVISAR".equals(category);
+                if(ambiguous || lowEvidence){
+                    String message=(ambiguous?"CANDIDATO AMBIGUO - REVISION MANUAL\n\n":
+                        "EVIDENCIA REDUCIDA - REVISION MANUAL\n\n")
+                        +"Equipo TC: "+getValueAt(r,2)+" (PK "+tcPk+")\n"
+                        +"Equipo LS: "+getValueAt(r,4)+" (ID "+getValueAt(r,3)+")\n"
+                        +"Partidos coincidentes: "+evidence+"\n\n"
+                        +(ambiguous?"Hay varias alternativas posibles para este TC.\n":"")
+                        +"Una coincidencia no garantiza identidad. Revisa equipos,\n"
+                        +"competicion, fecha y marcador antes de enlazar.\n"
+                        +"Marcar NO escribe datos: despues debes SIMULAR y APLICAR.\n\n"
+                        +"¿Has comprobado personalmente esta correspondencia?";
+                    if(JOptionPane.showConfirmDialog(NewLeaguePanel.this,message,
+                            "A5.3: confirmar candidato revisado",JOptionPane.YES_NO_OPTION,
+                            JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+                }
             }
             super.setValueAt(value,r,c);
         }
@@ -182,6 +193,7 @@ public final class NewLeaguePanel extends JPanel {
     private String a62PreviewSignature="";
     private String a61ConsultKey="",a61ConsultScope="";
     private String a53LoadedCsv="",a53LoadedScope="",a53LoadedKey="",a53PreviewSignature="";
+    private int a53PreviewNew=0,a53PreviewAlready=0;
     private String a52ConsultKey="";
     private String a51ConsultKey="";
     private String a4ConsultKey="",a4Evidence="";
@@ -348,6 +360,31 @@ public final class NewLeaguePanel extends JPanel {
             " | Multiples: "+t[4]+" | Con cuotas: "+t[5]+" | Sin cuotas: "+t[6]+
             " | 2 DONE validos: "+t[7]+" | Parciales: "+t[8]+" | No consultados: "+t[9]+" | Respuesta sin cuotas: "+t[10]);
     }
+    // A5/A6 conjunto LS: A1-A4 siguen individualizados por TC y los enlaces son unicos en toda LS.
+    private static final class LsGroup {
+        final String ls,ids; final int count;
+        LsGroup(String ls,String ids,int count){this.ls=ls;this.ids=ids;this.count=count;}
+        public String toString(){return "Footiqo LS " +ls+" | " +count+" TC: "+ids;}
+    }
+    private final JComboBox<LsGroup> groupedLs = new JComboBox<LsGroup>();
+    private final JLabel groupedInfo = new JLabel("Selecciona una liga Footiqo para agrupar sus TC asociadas.");
+    private final JTextField groupFrom = new JTextField("2015-01-01",10);
+    private final JTextField groupTo = new JTextField("2028-01-01",10);
+    private final JSpinner groupTolerance = new JSpinner(new SpinnerNumberModel(5,0,15,1));
+    private final JButton groupRefresh = new JButton("Actualizar grupos LS");
+    private final JButton groupTeams = new JButton("1. Comprobar equipos de todas las TC");
+    private final JButton groupPreview = new JButton("2. Previsualizar enlaces de todas las TC");
+    private final JButton groupApply = new JButton("3. Aplicar solo enlaces seguros del grupo");
+    private final JButton groupCsv = new JButton("Abrir informe CSV del grupo");
+    private final javax.swing.table.DefaultTableModel groupTableModel = new javax.swing.table.DefaultTableModel(
+        new Object[]{"TC liga", "LS partido", "TC partido", "Diferencia seg.", "Evaluacion"},0){
+        private static final long serialVersionUID=1L;
+        @Override public boolean isCellEditable(int r,int c){return false;}
+    };
+    private final JTable groupTable = new JTable(groupTableModel);
+    private String groupSnapshot="";
+    private Path groupPlan;
+    private boolean rebuildingGroups;
     private final JTabbedPane stages = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
     private final Path saved = Paths.get(System.getProperty("user.home"), ".totalcorner-manager-new-league.properties");
     private String verifiedKey = "", pageDoneKey = "", verifiedAt = "", pageDoneAt = "";
@@ -534,6 +571,29 @@ public final class NewLeaguePanel extends JPanel {
         a63.add(manualA63,BorderLayout.CENTER);
         stages.addTab("A6.3–A6.4. Revisar y enlazar manual",a63);
 
+        JPanel groupPanel = new JPanel(new BorderLayout(5,5));
+        JPanel groupHead = new JPanel();groupHead.setLayout(new BoxLayout(groupHead,BoxLayout.Y_AXIS));
+        groupHead.add(new JLabel("A5/A6 POR LIGA FOOTIQO: compara todas las TC asociadas ANTES de aplicar; no necesita repetir A5.3 si los equipos ya estan VERIFIED."));
+        JPanel groupFirst = new JPanel(new FlowLayout(FlowLayout.LEFT,6,3));
+        groupedLs.setPreferredSize(new Dimension(435,26));
+        groupFirst.add(new JLabel("Liga Footiqo:"));groupFirst.add(groupedLs);groupFirst.add(groupRefresh);
+        groupHead.add(groupFirst);groupHead.add(groupedInfo);
+        JPanel groupFilters = new JPanel(new FlowLayout(FlowLayout.LEFT,6,3));
+        groupFilters.add(new JLabel("Desde:"));groupFilters.add(groupFrom);
+        groupFilters.add(new JLabel("Hasta (excl.):"));groupFilters.add(groupTo);
+        groupFilters.add(new JLabel("Tolerancia min:"));groupFilters.add(groupTolerance);
+        groupHead.add(groupFilters);
+        JPanel groupButtons = new JPanel(new FlowLayout(FlowLayout.LEFT,6,3));
+        groupButtons.add(groupTeams);groupButtons.add(groupPreview);groupButtons.add(groupApply);groupButtons.add(groupCsv);
+        groupHead.add(groupButtons);
+        groupPanel.add(groupHead,BorderLayout.NORTH);
+        groupTable.setAutoCreateRowSorter(true);
+        groupTable.setRowHeight(22);
+        groupPanel.add(new JScrollPane(groupTable),BorderLayout.CENTER);
+        groupPanel.add(new JLabel("Solapamientos entre ligas TC = REVISAR, no se enlazan. Para equipos sin VERIFIED o partidos dudosos, utilizar A5.3/A6.3 individuales."),BorderLayout.SOUTH);
+        stages.addTab("A5-A6. Conjunto por liga LS",groupPanel);
+
+
         JPanel a71=new JPanel(new BorderLayout(4,4));
         JPanel a71Head=new JPanel();a71Head.setLayout(new BoxLayout(a71Head,BoxLayout.Y_AXIS));
         a71Head.add(new JLabel("A7.1 · Prueba de un partido. Guarda 2 JSON originales y observaciones importadas. No modifica Footiqo."));
@@ -692,6 +752,29 @@ public final class NewLeaguePanel extends JPanel {
         previewA53.addActionListener(e -> runA53(false));
         executeA53.addActionListener(e -> runA53(true));
         previewA61.addActionListener(e -> runA61());
+        groupRefresh.addActionListener(e -> rebuildLsGroups());
+        groupedLs.addActionListener(e -> {
+            if(!rebuildingGroups){clearGroupPreview();
+                LsGroup g=(LsGroup)groupedLs.getSelectedItem();
+                groupedInfo.setText(g==null?"Sin liga seleccionada":"Se procesaran TC "+g.ids+" frente a todos los partidos de Footiqo LS "+g.ls);
+                refresh();}
+        });
+        groupTeams.addActionListener(e -> runLsGroup("TEAMS"));
+        groupPreview.addActionListener(e -> runLsGroup("PREVIEW"));
+        groupApply.addActionListener(e -> runLsGroup("APPLY"));
+        groupCsv.addActionListener(e -> {
+            try{if(groupPlan!=null && Files.isRegularFile(groupPlan))Desktop.getDesktop().open(groupPlan.toFile());}
+            catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage(),"Informe de grupo",JOptionPane.ERROR_MESSAGE);}
+        });
+        javax.swing.event.DocumentListener groupChanged = new javax.swing.event.DocumentListener(){
+            private void invalidate(){clearGroupPreview();refresh();}
+            public void insertUpdate(javax.swing.event.DocumentEvent e){invalidate();}
+            public void removeUpdate(javax.swing.event.DocumentEvent e){invalidate();}
+            public void changedUpdate(javax.swing.event.DocumentEvent e){invalidate();}
+        };
+        groupFrom.getDocument().addDocumentListener(groupChanged);
+        groupTo.getDocument().addDocumentListener(groupChanged);
+        groupTolerance.addChangeListener(e -> {clearGroupPreview();refresh();});
         previewA62.addActionListener(e -> runA62(false));
         executeA62.addActionListener(e -> runA62(true));
         reportA63.addActionListener(e -> runA63());
@@ -722,7 +805,7 @@ public final class NewLeaguePanel extends JPanel {
                 JOptionPane.showMessageDialog(this,ex.getMessage(),"LS -> TC",JOptionPane.ERROR_MESSAGE);
                 return;
             }
-            rebuildSavedLeagues();saveState();
+            rebuildSavedLeagues();rebuildLsGroups();selectGroupForLs(lsId.getText().trim());saveState();
             note("Liga asociada al registro compartido, sin publicar: "+leagueLabel());
         });
         toggleUpdates.addActionListener(e -> {
@@ -775,7 +858,7 @@ public final class NewLeaguePanel extends JPanel {
             String stored=savedLeagueKeys.get(selection);
             if(stored!=null) {
                 String[] fieldsForLeague=stored.split("\\|",3);
-                if(fieldsForLeague.length==3){lsId.setText(fieldsForLeague[0]);tcId.setText(fieldsForLeague[1]);name.setText(fieldsForLeague[2]);restorePersistedScopes();}
+                if(fieldsForLeague.length==3){lsId.setText(fieldsForLeague[0]);tcId.setText(fieldsForLeague[1]);name.setText(fieldsForLeague[2]);restorePersistedScopes();selectGroupForLs(fieldsForLeague[0]);}
             }
         });
         loadState();
@@ -788,7 +871,7 @@ public final class NewLeaguePanel extends JPanel {
                     LeagueMappingRegistry.save(oldTc,oldLs,oldName,false);
             }catch(Exception ex){note("Revisar migracion LS/TC: "+ex.getMessage());}
         }
-        rebuildSavedLeagues(); refresh();
+        rebuildSavedLeagues(); rebuildLsGroups(); refresh();
     }
     public void selectStage(int index) { stages.setSelectedIndex(Math.max(0, Math.min(stages.getTabCount()-1,index))); }
     public String leagueLabel() { return "LS="+lsId.getText().trim()+" / TC="+tcId.getText().trim()+" / "+name.getText().trim(); }
@@ -985,6 +1068,12 @@ public final class NewLeaguePanel extends JPanel {
         boolean ready=!ownBusy&&!otherBusy;
         boolean verified=a1Verified(), done=a2Confirmed();
         simulateA1.setEnabled(ready); verifyA1.setEnabled(ready);saveLeague.setEnabled(ready);
+        groupTeams.setEnabled(ready&&groupedLs.getSelectedItem()!=null);
+        groupPreview.setEnabled(ready&&groupedLs.getSelectedItem()!=null);
+        groupApply.setEnabled(ready && groupPlan!=null && groupSnapshot.equals(groupScope()));
+        groupCsv.setEnabled(groupPlan!=null&&Files.isRegularFile(groupPlan));
+        groupRefresh.setEnabled(ready);
+        groupedLs.setEnabled(ready);
         toggleUpdates.setEnabled(ready);
         try {
             LeagueMappingRegistry.Association active=LeagueMappingRegistry.load().get(tcId.getText().trim());
@@ -1767,15 +1856,15 @@ public final class NewLeaguePanel extends JPanel {
                 a53TableModel.addRow(new Object[]{false,v[0],v[2],v[3],v[4],v[5],v[8]});
                 if("CANDIDATO_CON_EVIDENCIA".equals(v[8]))strong++;
                 else if("POSIBLES_ALIAS_TC_REVISAR".equals(v[8]))alias++;
-                else if("AMBIGUO_REVISAR".equals(v[8])){
-                    try {if(Integer.parseInt(v[5])>=3)manual++;else other++;}
+                else if("AMBIGUO_REVISAR".equals(v[8])||"EVIDENCIA_LIMITADA_REVISAR".equals(v[8])){
+                    try {if(Integer.parseInt(v[5])>=1)manual++;else other++;}
                     catch(NumberFormatException ex){other++;}
                 } else other++;
             }
             a53LoadedCsv=csv;a53LoadedScope=a52Scope();a53LoadedKey=key();a53PreviewSignature="";
             a53Summary.setText("CSV cargado: evidencia="+strong+" | alias="+alias+
                 " | ambiguos seleccionables manualmente="+manual+" | otros no seleccionables="+other+
-                ". Para ambiguos, marca SOLO el LS correcto y confirma la revision.");
+                ". Candidatos con 1-9 coincidencias: marcar SOLO manualmente; simular y confirmar.");
             note("=== A5.3 CSV CARGADO (NO SQL): "+file+" ===");
         }catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage(),"A5.3 CSV",JOptionPane.ERROR_MESSAGE);}
         refresh();
@@ -1783,6 +1872,12 @@ public final class NewLeaguePanel extends JPanel {
     private void selectA53(String category,boolean addToSelection){
         for(int i=0;i<a53TableModel.getRowCount();i++){
             boolean matches=category.equals(a53TableModel.getValueAt(i,6));
+            // Los candidatos con <10 evidencias SOLO se marcan individualmente.
+            // Evita que el boton masivo omita la revision humana.
+            if(matches){
+                try{matches=Integer.parseInt(String.valueOf(a53TableModel.getValueAt(i,5)))>=10;}
+                catch(NumberFormatException ex){matches=false;}
+            }
             boolean next=matches||(addToSelection && Boolean.TRUE.equals(a53TableModel.getValueAt(i,0)));
             a53TableModel.setValueAt(next,i,0);
         }
@@ -1800,7 +1895,14 @@ public final class NewLeaguePanel extends JPanel {
     private int a53AliasCount(){int n=0;for(int i=0;i<a53TableModel.getRowCount();i++)
         if(Boolean.TRUE.equals(a53TableModel.getValueAt(i,0))&&"POSIBLES_ALIAS_TC_REVISAR".equals(a53TableModel.getValueAt(i,6)))n++;return n;}
     private int a53ManualCount(){int n=0;for(int i=0;i<a53TableModel.getRowCount();i++)
-        if(Boolean.TRUE.equals(a53TableModel.getValueAt(i,0))&&"AMBIGUO_REVISAR".equals(a53TableModel.getValueAt(i,6)))n++;return n;}
+        if(Boolean.TRUE.equals(a53TableModel.getValueAt(i,0))&&
+            ("AMBIGUO_REVISAR".equals(a53TableModel.getValueAt(i,6))||
+             "EVIDENCIA_LIMITADA_REVISAR".equals(a53TableModel.getValueAt(i,6))))n++;return n;}
+    private int a53LowEvidenceCount(){int n=0;for(int i=0;i<a53TableModel.getRowCount();i++){
+        if(!Boolean.TRUE.equals(a53TableModel.getValueAt(i,0)))continue;
+        try{if(Integer.parseInt(String.valueOf(a53TableModel.getValueAt(i,5)))<10)n++;}
+        catch(NumberFormatException ex){}
+    }return n;}
     private String a53Signature(){
         try {return key()+"|"+a53LoadedScope+"|"+a53LoadedCsv+"|"+
                  java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(
@@ -1832,8 +1934,10 @@ public final class NewLeaguePanel extends JPanel {
                 "--pairs="+selection,"--expected="+a53SelectedCount());
             if(apply){cmd.add("--audit="+audit);
                 if(JOptionPane.showConfirmDialog(this,
-                    "Se insertaran "+a53SelectedCount()+" enlaces VERIFIED en tc_team_link, incluidos "
-                    +a53AliasCount()+" alias y "+a53ManualCount()+" candidatos ambiguos seleccionados manualmente.\n"
+                    "Seleccionados="+a53SelectedCount()+"; INSERT nuevos previstos="+a53PreviewNew+
+                    "; YA VERIFIED (se omitiran)="+a53PreviewAlready+".\n"
+                    +"Incluye "+a53AliasCount()+" alias y "+a53ManualCount()+" candidatos revisados manualmente.\n"
+                    +"AVISO: "+a53LowEvidenceCount()+" correspondencias tienen menos de 10 partidos de evidencia.\n"
                     +"NO se modifica ls_match ni se reescriben enlaces existentes.\n"
                     +"Se validara MySQL antes del INSERT y se abortara ante conflictos.\n"
                     +"Has revisado CADA equipo seleccionado?",
@@ -1874,19 +1978,25 @@ public final class NewLeaguePanel extends JPanel {
                 try{result=get();}catch(Exception ex){result=new A53Outcome();result.error=ex.getMessage();}
                 if(!cancelled&&result.code==0&&result.error==null&&!result.problem&&signature.equals(key())&&
                    stamp.equals(a53Signature())&&result.plan!=null&&Integer.toString(a53SelectedCount()).equals(result.plan[1])){
-                    if(!apply&&result.preview){a53PreviewSignature=stamp;
-                        a53Summary.setText("SIMULACION OK: "+result.plan[1]+" enlaces; candidatos="+result.plan[2]
-                            +"; alias="+result.plan[3]+"; 0 escrituras SQL.");
+                    if(!apply&&result.preview&&result.plan.length>=7){
+                        a53PreviewSignature=stamp;
+                        a53PreviewNew=Integer.parseInt(result.plan[5]);
+                        a53PreviewAlready=Integer.parseInt(result.plan[6]);
+                        a53Summary.setText("SIMULACION OK: seleccionados="+result.plan[1]+
+                            " | NUEVOS="+a53PreviewNew+" | YA VERIFIED="+a53PreviewAlready+" | 0 escrituras SQL.");
                         note("== A5.3_SIMULACION_OK: aplicar solo si estas de acuerdo con el resumen ==");
-                    }else if(apply&&result.finished&&result.applied!=null&&result.plan[1].equals(result.applied[1])){
+                    }else if(apply&&result.finished&&result.applied!=null&&result.plan.length>=7&&
+                             result.applied.length>=7&&result.plan[5].equals(result.applied[1])&&
+                             result.plan[6].equals(result.applied[5])&&result.plan[1].equals(result.applied[6])){
                         a53PreviewSignature="";recordConfirmation("a53",LocalDateTime.now().toString());
                         String prefix="league."+encode(signature);
                         leagueHistory.setProperty(prefix+".a53.count",result.applied[1]);
                         leagueHistory.setProperty(prefix+".a53.mode","INSERT");
                         leagueHistory.remove(prefix+".a53.reused");leagueHistory.remove(prefix+".a53.unmapped");
                         leagueHistory.setProperty(prefix+".a53.audit",result.audit==null?"":result.audit);saveState();
-                        a53Summary.setText("APLICADOS="+result.applied[1]+" | alias="+result.applied[3]+" | Informe: "+result.audit);
-                        note("== A5.3 ENLACES VERIFIED CONFIRMADOS: "+result.applied[1]+" ==");
+                        a53Summary.setText("INSERTADOS="+result.applied[1]+" | YA VERIFIED="+result.applied[5]+
+                            " | Informe: "+result.audit);
+                        note("== A5.3 ENLACES CONFIRMADOS: nuevos="+result.applied[1]+" | ya VERIFIED="+result.applied[5]+" ==");
                     }
                 }else{
                     String msg=cancelled?"Proceso interrumpido":result.error!=null?result.error:
@@ -2579,6 +2689,123 @@ public final class NewLeaguePanel extends JPanel {
     private static final class A61Outcome{
         String[] summary;String csv,error;boolean finished,problem;int code=-1;
         List<String[]> status=new ArrayList<String[]>();
+    }
+
+    private void selectGroupForLs(String ls){
+        if(rebuildingGroups)return;
+        for(int i=0;i<groupedLs.getItemCount();i++){
+            LsGroup g=groupedLs.getItemAt(i);
+            if(g.ls.equals(ls)){groupedLs.setSelectedIndex(i);break;}
+        }
+    }
+    /** Recalcula las agrupaciones sin modificar estados de A1-A7 de cada TC. */
+    private void rebuildLsGroups(){
+        if(ownBusy||otherBusy)return;
+        String prior = groupedLs.getSelectedItem() instanceof LsGroup?((LsGroup)groupedLs.getSelectedItem()).ls:lsId.getText().trim();
+        Map<String,List<String>> byLs=new TreeMap<String,List<String>>((a,b)->Integer.compare(Integer.parseInt(a),Integer.parseInt(b)));
+        try{
+            for(LeagueMappingRegistry.Association a:LeagueMappingRegistry.load().values())
+                byLs.computeIfAbsent(a.lsId,k->new ArrayList<String>()).add(a.tcId);
+            rebuildingGroups=true;
+            try{
+                groupedLs.removeAllItems();LsGroup selected=null;
+                for(Map.Entry<String,List<String>> e:byLs.entrySet()){
+                    Collections.sort(e.getValue(),(a,b)->Integer.compare(Integer.parseInt(a),Integer.parseInt(b)));
+                    LsGroup item=new LsGroup(e.getKey(),String.join(",",e.getValue()),e.getValue().size());
+                    groupedLs.addItem(item);if(item.ls.equals(prior))selected=item;
+                }
+                if(selected!=null)groupedLs.setSelectedItem(selected);
+                else if(groupedLs.getItemCount()>0)groupedLs.setSelectedIndex(0);
+            }finally{rebuildingGroups=false;}
+            clearGroupPreview();
+            LsGroup item=(LsGroup)groupedLs.getSelectedItem();
+            groupedInfo.setText(item==null?"No hay asociaciones":"LS "+item.ls+" tiene "+item.count+" TC: "+item.ids+" (incluye las no activas en B1-B4)");
+            refresh();
+        }catch(Exception e){note("ERROR grupos LS: "+e.getMessage());}
+    }
+    private void clearGroupPreview(){groupPlan=null;groupSnapshot="";groupTableModel.setRowCount(0);}
+    private String groupScope(){
+        LsGroup g=(LsGroup)groupedLs.getSelectedItem();
+        return g==null?"":g.ls+"|"+g.ids+"|"+groupFrom.getText().trim()+"|"+groupTo.getText().trim()+"|"+groupTolerance.getValue();
+    }
+    private void runLsGroup(String mode){
+        if(ownBusy||otherBusy||managerBusy.get())return;
+        final boolean apply="APPLY".equals(mode),teams="TEAMS".equals(mode);
+        LsGroup selected=(LsGroup)groupedLs.getSelectedItem();if(selected==null)return;
+        final String scope=groupScope();
+        final Path dir,plan,audit,logPath;final List<String> cmd=new ArrayList<String>();
+        try{
+            java.time.LocalDate from=java.time.LocalDate.parse(groupFrom.getText().trim()),
+                to=java.time.LocalDate.parse(groupTo.getText().trim());
+            if(!to.isAfter(from))throw new IOException("Hasta tiene que ser posterior a Desde");
+            if(apply && (groupPlan==null||!scope.equals(groupSnapshot)||!Files.isRegularFile(groupPlan)))
+                throw new IOException("Primero ejecuta la previsualizacion agrupada con estos filtros.");
+            dir=Paths.get(projectPath.get().trim()).toAbsolutePath().normalize();
+            Path java=Paths.get(java8Path.get().trim()).toAbsolutePath().normalize();
+            TotalCornerManager.verifyJava8(java);
+            if(!Files.isRegularFile(dir.resolve("pom.xml")))throw new IOException("Proyecto downloader no encontrado");
+            if(System.getenv("TOTALCORNER_DB_PASSWORD")==null)throw new IOException("Falta TOTALCORNER_DB_PASSWORD");
+            String suffix=TS.format(LocalDateTime.now());
+            Path folder=dir.resolve("reports/totalcorner/a6_grupos_ls");
+            plan=apply?groupPlan:folder.resolve((teams?"a51_equipos_grupo_ls":"a6_grupo_ls")+selected.ls+"_"+suffix+".csv");
+            audit=folder.resolve("a6_grupo_ls"+selected.ls+"_aplicados_"+suffix+".csv");
+            logPath=dir.resolve("target/totalcorner-manager-logs/A-a6-grupo-"+suffix+".log");
+            Collections.addAll(cmd,java.toString(),"-Dfile.encoding=UTF-8","-cp",
+                TotalCornerManager.managerCodeLocation()+File.pathSeparator+TotalCornerManager.buildClasspath(dir),
+                "com.footiqo.manager.LsGroupMatchRunner","--mode="+mode,
+                "--ls-league-id="+selected.ls,"--tc-league-ids="+selected.ids,
+                "--from="+from,"--to-exclusive="+to,"--tolerance-minutes="+groupTolerance.getValue(),
+                "--plan="+plan,"--audit="+(apply?audit:"-"));
+            if(apply){
+                int agree=JOptionPane.showConfirmDialog(this,
+                    "Se comprobara de nuevo el informe contra MySQL y se insertaran solo pares 1:1 seguros de TC "+selected.ids+
+                    ".\nLos solapamientos entre TC NO se aplicaran.\nNingun enlace VERIFIED existente se sustituira.\n¿Confirmar?",
+                    "Enlazar partidos del grupo LS "+selected.ls,JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE);
+                if(agree!=JOptionPane.YES_OPTION)return;
+            }
+        }catch(Exception e){JOptionPane.showMessageDialog(this,e.getMessage(),"A6 grupo LS",JOptionPane.ERROR_MESSAGE);return;}
+        ownBusy=true;cancelled=false;setManagerBusy.accept(true);refresh();
+        note("=== A5/A6 AGRUPADO LS="+selected.ls+" TC="+selected.ids+" modo="+mode+" ===");
+        new SwingWorker<Boolean,String>(){
+            String failure="";int code=-1;boolean completed;
+            @Override protected Boolean doInBackground(){
+                try{
+                    Files.createDirectories(logPath.getParent());
+                    ProcessBuilder pb=new ProcessBuilder(cmd);pb.directory(dir.toFile());pb.redirectErrorStream(true);process=pb.start();
+                    try(BufferedReader r=new BufferedReader(new InputStreamReader(process.getInputStream(),StandardCharsets.UTF_8));
+                        BufferedWriter w=Files.newBufferedWriter(logPath,StandardCharsets.UTF_8)){
+                        String line;while((line=r.readLine())!=null){w.write(line);w.newLine();
+                            if(line.startsWith("LS_GROUP_ERROR:"))failure=line;
+                            if(line.startsWith("LS_GROUP_DONE"))completed=true;
+                            if(line.startsWith("LS_GROUP_")||line.startsWith("A61_ERROR")||line.startsWith("A61_RESULT"))publish(line);
+                        }
+                    }code=process.waitFor();
+                }catch(Exception ex){failure=ex.getMessage();}
+                return code==0&&completed&&!cancelled;
+            }
+            @Override protected void process(List<String> lines){for(String line:lines)note(line);}
+            @Override protected void done(){
+                boolean ok=false;try{ok=get();}catch(Exception ex){failure=ex.getMessage();}
+                if(ok){
+                    if(teams){note("A5.1 agrupado guardado en: "+plan+". Los equipos no VERIFICADOS se revisan individualmente en A5.3.");}
+                    else if(!apply&&scope.equals(groupScope())){
+                        groupPlan=plan;groupSnapshot=scope;groupTableModel.setRowCount(0);
+                        try{
+                            List<List<String>> rows=A62MatchLinksRunner.parseCsv(plan);
+                            for(int i=1;i<rows.size();i++){
+                                List<String> r=rows.get(i);
+                                groupTableModel.addRow(new String[]{r.get(1),r.get(2),r.get(3),r.get(4),r.get(5)});
+                            }
+                            groupedInfo.setText("LS "+selected.ls+" | TC="+selected.ids+" | Candidatos seguros/solapados: "+(rows.size()-1)+". Revisar CSV y aplicar solo seguros.");
+                        }catch(Exception ex){note("AVISO: error leyendo CSV: "+ex.getMessage());clearGroupPreview();}
+                    }else if(apply){
+                        clearGroupPreview();groupedInfo.setText("COMMIT agrupado finalizado. Volver a consultar para revisar nuevos pendientes.");
+                        note("A6 grupo LS="+selected.ls+" completado. CSV auditoria: "+audit);
+                    }
+                }else{note("ERROR A6 grupo LS="+selected.ls+": "+failure+". Log: "+logPath);if(!apply)clearGroupPreview();}
+                process=null;ownBusy=false;setManagerBusy.accept(false);refresh();
+            }
+        }.execute();
     }
 
     public static void selfTestA72(){

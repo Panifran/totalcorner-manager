@@ -75,14 +75,14 @@ public final class A62MatchLinksRunner {
             +"AND non_unique=0 GROUP BY index_name HAVING cols=1 AND hits=1";
         try(PreparedStatement st=db.prepareStatement(sql)){st.setString(1,column);try(ResultSet r=st.executeQuery()){return r.next();}}
     }
-    private static void ensureTransactionalSchema(Connection db)throws SQLException{
+    static void ensureTransactionalSchema(Connection db)throws SQLException{
         try(PreparedStatement st=db.prepareStatement("SELECT engine FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='tc_match_link'");ResultSet r=st.executeQuery()){
             if(!r.next()||!"InnoDB".equalsIgnoreCase(r.getString(1)))throw new SQLException("A6.2 requiere tc_match_link en InnoDB (ROLLBACK)");
         }
         if(!uniqueSingleColumn(db,"tc_match_pk")||!uniqueSingleColumn(db,"ls_match_id"))
             throw new SQLException("A6.2 requiere indices UNIQUE independientes para tc_match_pk y ls_match_id en tc_match_link. Revisar esquema antes de aplicar.");
     }
-    private static final String APPLY_SQL=
+    static final String APPLY_SQL=
         "INSERT INTO tc_match_link (tc_match_pk,ls_match_id,match_method,confidence,review_status,checked_at) "
        +"SELECT t.id,m.id,CASE WHEN ABS(TIMESTAMPDIFF(SECOND,m.matchDate,CONVERT_TZ(t.kickoff_utc,'+00:00','Europe/Madrid')))<=300 "
        +"THEN 'MATCH_5MIN_SCORE' WHEN ABS(TIMESTAMPDIFF(SECOND,m.matchDate,CONVERT_TZ(t.kickoff_utc,'+00:00','Europe/Madrid')))<=900 "

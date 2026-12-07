@@ -14,9 +14,12 @@ public final class A53TeamLinksRunner {
     private static final String[] HEADERS={"tc_team_pk","tc_team_api_id","equipo_totalcorner","ls_team_id",
         "equipo_footiqo","partidos_evidencia","candidatos_ls_para_tc","candidatos_tc_para_ls",
         "evaluacion","ejemplos_tc_match_pk:ls_match_id"};
-    private static final int STRONG_ALIAS_MIN_MATCHES=10;
+    // Un solo partido puede ser suficiente SOLO tras seleccion y confirmacion humana.
+    // La coincidencia no crea un enlace automaticamente.
+    private static final int REVIEWED_ALIAS_MIN_MATCHES=1;
+    private static final int LOW_EVIDENCE_WARNING_THRESHOLD=10;
     private static final String STRONG="CANDIDATO_CON_EVIDENCIA", ALIAS="POSIBLES_ALIAS_TC_REVISAR",
-        MANUAL="AMBIGUO_REVISAR";
+        MANUAL="AMBIGUO_REVISAR", LIMITED="EVIDENCIA_LIMITADA_REVISAR";
     private A53TeamLinksRunner(){}
     static String env(String name,String def){String x=System.getenv(name);return x==null||x.trim().isEmpty()?def:x;}
     static String arg(String[] args,String key){for(String a:args)if(a.startsWith(key))return a.substring(key.length());throw new IllegalArgumentException("Falta "+key);}
@@ -76,13 +79,16 @@ public final class A53TeamLinksRunner {
         if(STRONG.equals(category)){
             if(ct!=1||n<3||previousEvidence<3||ls!=1)
                 throw new IllegalStateException("Candidato fuerte insuficiente o ambiguo");
+        }else if(LIMITED.equals(category)){
+            // 1-2 coincidencias: categoria explicitamente manual, nunca seleccion por lote.
+            if(ct!=1||ls!=1||n<1||previousEvidence<1)
+                throw new IllegalStateException("Candidato limitado sin evidencia univoca: "+key(fresh[0],fresh[3]));
         }else if(ALIAS.equals(category)){
             if(ct!=1||ls<=1)throw new IllegalStateException("Alias sin varios TC para un LS");
         }else if(MANUAL.equals(category)){
             // Nunca se selecciona automaticamente: la interfaz exige confirmacion individual.
-            // Las alternativas siguen constando en el CSV y se verifican de nuevo contra MySQL.
-            if(ct<=1||ls!=1||n<3||previousEvidence<3)
-                throw new IllegalStateException("Ambiguo manual sin evidencia suficiente/univocidad LS: "+key(fresh[0],fresh[3]));
+            if(ct<=1||ls!=1||n<1||previousEvidence<1)
+                throw new IllegalStateException("Ambiguo manual sin evidencia/univocidad LS: "+key(fresh[0],fresh[3]));
         }else throw new IllegalStateException("No autorizable: "+category);
     }
     static String csv(String x){return "\""+x.replace("\"","\"\"")+"\"";}
@@ -103,6 +109,20 @@ public final class A53TeamLinksRunner {
         }
         return rows;
     }
+    /** Return the status of the EXACT team pair, without treating any other TC/LS link as equivalent. */
+    static String exactPairStatus(Connection db,String tcTeamPk,String lsTeamId)throws SQLException{
+        try(PreparedStatement p=db.prepareStatement(
+            "SELECT review_status FROM freefootstats.tc_team_link WHERE tc_team_pk=? AND ls_team_id=?")){
+            p.setLong(1,positive(tcTeamPk));p.setLong(2,positive(lsTeamId));
+            try(ResultSet r=p.executeQuery()){
+                if(!r.next())return null;
+                String status=r.getString(1);
+                if(r.next())throw new SQLException("Pareja TC/LS repetida en tc_team_link: "+key(tcTeamPk,lsTeamId));
+                return status;
+            }
+        }
+    }
+    static boolean alreadyVerified(String status){return "VERIFIED".equalsIgnoreCase(status);}
     static Map<String,String[]> live(Connection db,String tc,String ls,String from,String to,int tol)throws Exception{
         Map<String,String[]> found=new HashMap<String,String[]>();
         try(PreparedStatement p=db.prepareStatement(getSql())){
@@ -124,9 +144,9 @@ public final class A53TeamLinksRunner {
         // Preserve the explicitly reviewed alias category already supported by A5.3.
         if(ALIAS.equals(a[8]))return nonnegative(a[6],Integer.MAX_VALUE)==1
             && nonnegative(a[7],Integer.MAX_VALUE)>1;
-        // New rule: high-evidence strong candidates can reuse an existing LS ID.
-        return STRONG.equals(a[8])
-            && nonnegative(a[5],Integer.MAX_VALUE)>=STRONG_ALIAS_MIN_MATCHES
+        // Un alias comprobado individualmente puede contar con una coincidencia.
+        return (STRONG.equals(a[8]) || LIMITED.equals(a[8]))
+            && nonnegative(a[5],Integer.MAX_VALUE)>=REVIEWED_ALIAS_MIN_MATCHES
             && nonnegative(a[6],Integer.MAX_VALUE)==1
             && nonnegative(a[7],Integer.MAX_VALUE)==1;
     }
@@ -136,9 +156,16 @@ public final class A53TeamLinksRunner {
      * Never infer aliases merely from names; A5.2 provides dated/score evidence.
      */
     static boolean strongCrossLeagueEvidence(String[] a){
-        return STRONG.equals(a[8])
-            && nonnegative(a[5],Integer.MAX_VALUE)>=STRONG_ALIAS_MIN_MATCHES
-            && nonnegative(a[6],Integer.MAX_VALUE)==1
+        // A5.2 marks POSIBLES_ALIAS_TC_REVISAR when the current TC team has
+        // exactly one LS candidate, but that LS identity has several TC IDs.
+        // It is a reviewable alias, not a contradiction: the operator must
+        // select it, PREVIEW it and explicitly confirm APPLY.
+        // An existing TC -> other LS pair is handled separately by
+        // checkExisting(): it must be VERIFIED and outside the current LS league.
+        if(nonnegative(a[5],Integer.MAX_VALUE)<REVIEWED_ALIAS_MIN_MATCHES
+                || nonnegative(a[6],Integer.MAX_VALUE)!=1)return false;
+        if(ALIAS.equals(a[8]))return nonnegative(a[7],Integer.MAX_VALUE)>1;
+        return (STRONG.equals(a[8]) || LIMITED.equals(a[8]))
             && nonnegative(a[7],Integer.MAX_VALUE)==1;
     }
     /** A team is in scope if it participated in LS matches OR in the season roster. */
@@ -189,8 +216,13 @@ public final class A53TeamLinksRunner {
         if(!otherLs.isEmpty()){
             if(!strongCrossLeagueEvidence(a))
                 throw new IllegalStateException("TC PK "+tcTeam+" tiene otros LS "+otherLs+
-                    "; se requieren >= "+STRONG_ALIAS_MIN_MATCHES+
-                    " partidos univocos CANDIDATO_CON_EVIDENCIA en la liga nueva.");
+                    "; revisa la identidad: requiere >= "+REVIEWED_ALIAS_MIN_MATCHES+
+                    " coincidencia, candidato LS unico para este TC, y seleccion manual.");
+            if(ALIAS.equals(a[8]))
+                System.out.println("A53_AVISO_ALIAS_MULTILIGA\tTC_PK="+tcTeam+
+                    "\tLS_NUEVO="+lsTeam+"\tLS_ANTERIORES="+otherLs+
+                    "\tLIGA_LS="+lsLeague+"\tEVIDENCIA="+a[5]+
+                    "\tCATEGORIA="+a[8]+"\tREVISION_OPERADOR_OBLIGATORIA");
             System.out.println("A53_TC_MULTILIGA_VERIFIED\tTC_PK="+tcTeam+
                 "\tLS_NUEVO="+lsTeam+"\tLS_ANTERIORES="+otherLs+
                 "\tLIGA_LS="+lsLeague+"\tEVIDENCIA="+a[5]);
@@ -211,8 +243,8 @@ public final class A53TeamLinksRunner {
         if(prior==0)return false;
         if(!mayReuseVerifiedLs(a))
             throw new IllegalStateException("LS ID "+lsTeam+" ya recibe "+prior+
-                " enlace(s); para anadir otro TC se requieren >= "+STRONG_ALIAS_MIN_MATCHES+
-                " partidos univocos CANDIDATO_CON_EVIDENCIA, o alias explicitamente revisado " +
+                " enlace(s); para anadir otro TC se requiere >= "+REVIEWED_ALIAS_MIN_MATCHES+
+                " partido univoco revisado manualmente, o alias explicitamente revisado " +
                 "POSIBLES_ALIAS_TC_REVISAR (actual="+a[5]+", "+a[8]+").");
         return true;
     }
@@ -249,26 +281,46 @@ public final class A53TeamLinksRunner {
                 String[] manual=csv.get("123:456").clone();manual[8]=MANUAL;
                 manual[5]="65";manual[6]="2";manual[7]="1";
                 validate(manual,manual);
-                manual[5]="1";
-                try{validate(manual,manual);throw new AssertionError("Faltaba bloquear ambiguo con evidencia debil");}
+                manual[5]="1";validate(manual,manual); // ambiguo elegido por operador, 1 evidencia
+                String[] limited=csv.get("123:456").clone();
+                limited[8]=LIMITED;limited[5]="1";validate(limited,limited);
+                if(!strongCrossLeagueEvidence(limited)||!mayReuseVerifiedLs(limited))
+                    throw new AssertionError("Univoco con 1 partido revisado debio admitirse");
+                limited[6]="2";
+                try{validate(limited,limited);throw new AssertionError("No se bloqueo limitado ambiguo");}
                 catch(IllegalStateException expected){}
                 String[] reuse=csv.get("123:456").clone();reuse[5]="116";
                 if(!mayReuseVerifiedLs(reuse))throw new AssertionError("Alias fuerte 116 no permitido");
-                reuse[5]="9";
-                if(mayReuseVerifiedLs(reuse))throw new AssertionError("Alias 9 partidos debio bloquearse");
+                reuse[5]="1";
+                if(!mayReuseVerifiedLs(reuse))throw new AssertionError("Alias de 1 partido revisado debio admitirse");
                 reuse[5]="116";reuse[6]="2";
                 if(mayReuseVerifiedLs(reuse))throw new AssertionError("Alias ambiguo debio bloquearse");
                 reuse[6]="1";
                 if(!strongCrossLeagueEvidence(reuse))throw new AssertionError("TC multiliga con evidencia debe admitirse");
-                reuse[5]="9";
-                if(strongCrossLeagueEvidence(reuse))throw new AssertionError("TC multiliga con evidencia insuficiente");
+                reuse[5]="1";
+                if(!strongCrossLeagueEvidence(reuse))throw new AssertionError("TC multiliga con 1 partido revisado debe admitirse");
+                reuse[5]="0";
+                if(strongCrossLeagueEvidence(reuse))throw new AssertionError("TC multiliga sin evidencia debe bloquearse");
                 reuse[5]="116";reuse[7]="2";
                 if(strongCrossLeagueEvidence(reuse))throw new AssertionError("TC multiliga ambiguo debe bloquearse");
                 String[] reviewedAlias=csv.get("123:456").clone();
                 reviewedAlias[8]=ALIAS;reviewedAlias[5]="1";reviewedAlias[7]="2";
                 if(!mayReuseVerifiedLs(reviewedAlias))throw new AssertionError("Alias revisado previo ya no permitido");
+                if(!strongCrossLeagueEvidence(reviewedAlias))
+                    throw new AssertionError("Alias revisado con otro LS VERIFIED, 1 evidencia, deberia permitirse");
+                reviewedAlias[5]="365";
+                if(!strongCrossLeagueEvidence(reviewedAlias))
+                    throw new AssertionError("Alias revisado de 365 partidos debe permitirse");
+                reviewedAlias[6]="2";
+                if(strongCrossLeagueEvidence(reviewedAlias))
+                    throw new AssertionError("Alias TC con dos candidatos LS debe quedar bloqueado");
+                reviewedAlias[6]="1";reviewedAlias[5]="0";
+                if(strongCrossLeagueEvidence(reviewedAlias))
+                    throw new AssertionError("Alias sin partidos no se permite");
+                if(!alreadyVerified("VERIFIED")||!alreadyVerified("verified")||alreadyVerified(null)||alreadyVerified("PENDING"))
+                    throw new AssertionError("Clasificacion de enlace existente incorrecta");
             }finally{Files.deleteIfExists(tmp);}
-            System.out.println("A53_SELF_TEST_OK | CSV, drift evidencia, IDs/evaluacion bloqueados, alias, ambiguos manuales, Java8");return;
+            System.out.println("A53_SELF_TEST_OK | evidencia 1 revisada, CSV, drift evidencia, aliases, ambiguos, Java8");return;
         }
         String mode=arg(args,"--mode=");boolean apply="APPLY".equals(mode);
         if(!apply&&!"PREVIEW".equals(mode))throw new IllegalArgumentException("Modo PREVIEW/APPLY");
@@ -305,16 +357,36 @@ public final class A53TeamLinksRunner {
                 if(!checkZone(db))throw new SQLException("Conversion timezone Europe/Madrid no disponible");
                 Map<String,String[]> current=live(db,tc,ls,from,to,tol);
                 List<String[]> approved=new ArrayList<String[]>();
+                List<String[]> alreadyDone=new ArrayList<String[]>();
                 Set<String> seenTc=new HashSet<String>();int strong=0,alias=0,manual=0;
                 Map<String,Boolean> verifiedAlias=new HashMap<String,Boolean>();
                 for(String pair:selected){
-                    String[] source=records.get(pair),fresh=current.get(pair);
-                    if(source==null||fresh==null)throw new IllegalStateException("Par no presente o evidencia cambio: "+pair+". Regenera A5.2.");
+                    String[] source=records.get(pair);
+                    if(source==null)throw new IllegalStateException("Par "+pair+" ausente en CSV A5.2; recarga el CSV correcto.");
+                    // A5.2 deliberately stops proposing TC teams already VERIFIED in this LS league.
+                    // An older CSV may therefore include pairs from an earlier successful A5.3 COMMIT.
+                    // Checking the EXACT pair first makes re-running the same reviewed batch idempotent.
+                    if(!seenTc.add(source[0]))throw new IllegalStateException("Un TC aparece con dos LS: "+source[0]);
+                    String status=exactPairStatus(db,source[0],source[3]);
+                    if(status!=null){
+                        if(!alreadyVerified(status))throw new IllegalStateException("Par "+pair+
+                            " existente pero no VERIFIED ("+status+"); requiere revision, sin reemplazar.");
+                        alreadyDone.add(source);
+                        System.out.println("A53_ALREADY_VERIFIED\t"+pair+"\tSIN_INSERT\tENLACE_EXISTENTE_INTACTO");
+                        continue;
+                    }
+                    String[] fresh=current.get(pair);
+                    if(fresh==null)throw new IllegalStateException("Par "+pair+
+                        " NO EXISTE EN tc_team_link y ya no aparece como candidato A5.2 vigente. " +
+                        "Puede haber cambiado la evidencia u otra asociacion. Regenera A5.2; no se ha escrito nada.");
                     validate(source,fresh);
+                    if(nonnegative(fresh[5],Integer.MAX_VALUE)<LOW_EVIDENCE_WARNING_THRESHOLD)
+                        System.out.println("A53_AVISO_EVIDENCIA_BAJA\tTC_PK="+fresh[0]+"\tLS_ID="+fresh[3]
+                            +"\tPARTIDOS="+fresh[5]+"\tREVISION_MANUAL_OBLIGATORIA"
+                            +"\tNO_SIGNIFICA_IDENTIDAD_CONFIRMADA");
                     if(!source[5].equals(fresh[5]) || !source[9].equals(fresh[9]))
                         System.out.println("A53_EVIDENCE_UPDATED\t"+pair+"\tCSV="+source[5]+"\tMYSQL="+fresh[5]
                             +"\tIDs/uniqueness/evaluation unchanged; current SQL evidence used");
-                    if(!seenTc.add(fresh[0]))throw new IllegalStateException("Un TC aparece con dos LS: "+fresh[0]);
                     boolean reused=checkExisting(db,fresh,positive(ls));
                     verifiedAlias.put(pair,reused);
                     if(reused)System.out.println("A53_ALIAS_VERIFIED\tTC_PK="+fresh[0]+"\tLS_ID="+fresh[3]+
@@ -325,8 +397,11 @@ public final class A53TeamLinksRunner {
                     else manual++;
                     System.out.println("A53_ROW\t"+fresh[0]+"\t"+fresh[2].replace('\t',' ')+"\t"+fresh[3]+"\t"+fresh[4].replace('\t',' ')+"\t"+fresh[5]+"\t"+fresh[8]);
                 }
-                System.out.println("A53_PLAN\t"+approved.size()+"\t"+strong+"\t"+alias+"\t"+manual);
-                if(!apply){db.rollback();System.out.println("A53_PREVIEW_OK | 0 inserts | MySQL sin escrituras");return;}
+                // Selected total, strong/alias/manual for NEW inserts, planned inserts, already VERIFIED.
+                System.out.println("A53_PLAN\t"+selected.size()+"\t"+strong+"\t"+alias+"\t"+manual+
+                    "\t"+approved.size()+"\t"+alreadyDone.size());
+                if(!apply){db.rollback();System.out.println("A53_PREVIEW_OK | nuevos="+approved.size()+
+                    " | ya_VERIFIED="+alreadyDone.size()+" | MySQL sin escrituras");return;}
                 String stamp=Instant.now().toString();
                 Path parent=audit.getParent();if(parent!=null)Files.createDirectories(parent);
                 try(Writer w=new BufferedWriter(new OutputStreamWriter(Files.newOutputStream(audit,StandardOpenOption.CREATE_NEW),StandardCharsets.UTF_8))){
@@ -334,10 +409,12 @@ public final class A53TeamLinksRunner {
                     for(String[] a:approved)writeRow(w,a[0],a[1],a[2],a[3],a[4],a[5],a[8],
                         Boolean.TRUE.equals(verifiedAlias.get(key(a[0],a[3])))?
                             (STRONG.equals(a[8])?
-                                "A5.3 nuevo alias TC con 10+ partidos univocos; LS previo VERIFIED":
+                                "A5.3 nuevo alias TC con >=1 partido univoco REVISADO; LS previo VERIFIED":
                                 "A5.3 alias TC revisado; LS previo VERIFIED"):
                         STRONG.equals(a[8])?"A5.3 aprobado por seleccion usuario":
                         MANUAL.equals(a[8])?"A5.3 AMBIGUO REVISADO MANUALMENTE":"A5.3 ALIAS REVISADO MANUALMENTE",stamp);
+                    for(String[] a:alreadyDone)writeRow(w,a[0],a[1],a[2],a[3],a[4],a[5],a[8],
+                        "YA VERIFIED ANTES DE ESTA EJECUCION; SIN INSERT NI UPDATE",stamp);
                 }
                 int count=0;
                 try(PreparedStatement p=db.prepareStatement("INSERT INTO freefootstats.tc_team_link (tc_team_pk,ls_team_id,match_method,review_status,matches_evidence,evidence_note,first_verified_at) VALUES (?,?,'MATCH_5MIN_SCORE','VERIFIED',?,?,UTC_TIMESTAMP(3))")){
@@ -345,15 +422,18 @@ public final class A53TeamLinksRunner {
                         p.setLong(1,positive(a[0]));p.setLong(2,positive(a[3]));p.setInt(3,Integer.parseInt(a[5]));
                         String note="A5.3 selected and reviewed by operator; evaluation="+a[8]+"; tc_league="+tc+"; ls_league="+ls+
                             "; alias_existing_verified="+Boolean.TRUE.equals(verifiedAlias.get(key(a[0],a[3])))+
-                            "; window=["+from+","+to+"); tolerance="+tol+"min; csv="+csv.getFileName();
+                            "; evidencia_baja_avisada="+(Integer.parseInt(a[5])<LOW_EVIDENCE_WARNING_THRESHOLD)+
+                            "; aprobacion_manual_operador=true; window=["+from+","+to+"); tolerance="+tol+"min; csv="+csv.getFileName();
                         p.setString(4,note);count+=p.executeUpdate();
                     }
                 }
-                if(count!=expected)throw new SQLException("Insertados "+count+" pero esperados "+expected);
+                if(count!=approved.size())throw new SQLException("Insertados "+count+" pero planificados "+approved.size());
                 db.commit();
-                System.out.println("A53_APPLIED\t"+count+"\t"+strong+"\t"+alias+"\t"+manual);
+                System.out.println("A53_APPLIED\t"+count+"\t"+strong+"\t"+alias+"\t"+manual+
+                    "\t"+alreadyDone.size()+"\t"+selected.size());
                 System.out.println("A53_AUDIT\t"+audit);
-                System.out.println("A53_DONE | "+count+" mappings VERIFIED nuevos. ls_match sin modificaciones.");
+                System.out.println("A53_DONE | INSERTADOS="+count+" | YA_VERIFIED="+alreadyDone.size()+
+                    " | SELECCIONADOS="+selected.size()+". ls_match sin modificaciones.");
             }catch(Exception ex){try{db.rollback();}catch(SQLException ignore){};if(audit!=null)try{Files.deleteIfExists(audit);}catch(IOException ignore){};throw ex;}
         }
     }

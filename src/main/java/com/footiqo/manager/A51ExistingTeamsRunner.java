@@ -14,7 +14,7 @@ import java.util.Locale;
  * VERIFIED pertenece a un equipo utilizado por los partidos LS de esa liga.
  */
 public final class A51ExistingTeamsRunner {
-    private static final String SQL =
+    static final String SQL =
             "WITH tc_teams AS ( " +
             " SELECT m.home_team_id AS tc_team_pk FROM freefootstats.tc_match m " +
             " JOIN freefootstats.tc_league l ON l.id=m.league_id " +

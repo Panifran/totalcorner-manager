@@ -139,7 +139,7 @@ public final class TotalCornerManager extends JFrame {
     private final Map<String,long[]> b3ControlByLeague = new LinkedHashMap<String,long[]>();
     private long b3SimulatedPending = -1;
     // B4: control de cobertura, simulacion y procesamiento v2downloaded.
-    private final JSpinner b4Limit = new JSpinner(new SpinnerNumberModel(5, 1, 500, 1));
+    private final JSpinner b4Limit = new JSpinner(new SpinnerNumberModel(5, 1, 10000, 1));
     private final JSpinner b4Minutes = new JSpinner(new SpinnerNumberModel(15, 1, 240, 1));
     private final JButton b4Control = new JButton("1. Consultar estado B4");
     private final JButton b4Diagnose = new JButton("5. Diagnosticar pendientes + CSV");
@@ -1590,7 +1590,7 @@ public final class TotalCornerManager extends JFrame {
         heading.setFont(heading.getFont().deriveFont(Font.BOLD,16f));top.add(heading);
         top.add(new JLabel("Lee los JSON descargados en B3 y genera datos de cuotas/cobertura en MySQL. Sin API; solo escribe tc_cov_*."));
         JPanel options=new JPanel(new FlowLayout(FlowLayout.LEFT,8,4));
-        options.add(new JLabel("Partidos por lote (1-500):"));options.add(b4Limit);
+        options.add(new JLabel("Partidos por lote (1-10000):"));options.add(b4Limit);
         options.add(new JLabel("Max. minutos (1-240):"));options.add(b4Minutes);
         JButton goBack=new JButton("Volver a B3");goBack.addActionListener(e->tabs.setSelectedIndex(5));
         options.add(goBack);
