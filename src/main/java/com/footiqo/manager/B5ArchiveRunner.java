@@ -27,12 +27,18 @@ public final class B5ArchiveRunner {
     }
 
     public static Result run(Path commercial, Path archive, boolean execute, Progress progress) throws Exception {
+        return run(commercial,archive,execute,progress,null);
+    }
+
+    /** null significa todas las versiones; un conjunto vacio no archiva nada. */
+    public static Result run(Path commercial, Path archive, boolean execute, Progress progress,
+                             Set<String> selectedNames) throws Exception {
         commercial = commercial.toAbsolutePath().normalize();
         archive = archive.toAbsolutePath().normalize();
         if (!Files.isDirectory(commercial)) throw new IOException("No existe carpeta comercial: " + commercial);
         if (archive.startsWith(commercial)) throw new IOException("La carpeta Historico no puede estar dentro de la comercial");
         if (!Files.exists(archive) && !execute) progress.line("Historico aun no creado: "+archive);
-        final List<Path> files = eligible(commercial);
+        final List<Path> files = eligible(commercial,selectedNames);
         if (files.isEmpty()) {
             progress.line("No hay ZIP comerciales o ficheros Coverage para archivar.");
             return new Result();
@@ -86,21 +92,28 @@ public final class B5ArchiveRunner {
     }
 
     public static String stateKey(Path commercial) throws IOException {
+        return stateKey(commercial,null);
+    }
+
+    public static String stateKey(Path commercial,Set<String> selectedNames) throws IOException {
         if (!Files.isDirectory(commercial)) return "MISSING";
         StringBuilder b=new StringBuilder(commercial.toAbsolutePath().normalize().toString());
-        for(Path file:eligible(commercial)){
+        for(Path file:eligible(commercial,selectedNames)){
             b.append('|').append(file.getFileName()).append(':').append(Files.size(file))
                     .append(':').append(Files.getLastModifiedTime(file).toMillis());
         }
         return b.toString();
     }
 
-    private static List<Path> eligible(Path dir) throws IOException {
+    private static List<Path> eligible(Path dir,Set<String> selectedNames) throws IOException {
         List<Path> out=new ArrayList<Path>();
         try(DirectoryStream<Path> stream=Files.newDirectoryStream(dir)){
             for(Path file:stream){
                 if (!Files.isRegularFile(file) || Files.isSymbolicLink(file)) continue;
                 String n=file.getFileName().toString();
+                // Los bundles antiguos se conservan en disco, pero no se incluyen en el flujo comercial.
+                if(n.startsWith("Footiqo_Historical_Odds_Bundle_"))continue;
+                if(selectedNames!=null&&!selectedNames.contains(n))continue;
                 if ((n.startsWith("Footiqo_Historical_Odds_") && n.endsWith(".zip")) ||
                         n.equals("Footiqo_Historical_Odds_Coverage.xlsx") ||
                         n.equals("Footiqo_Historical_Odds_Coverage_Detail.csv") ||

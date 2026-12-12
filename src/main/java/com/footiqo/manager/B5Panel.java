@@ -16,7 +16,7 @@ import java.util.function.Supplier;
 import java.util.jar.JarFile;
 import java.util.regex.*;
 
-/** B5: dos procesos Java 17 independientes, con simulacion, backup y comprobacion de bundles. */
+/** B5: exportacion selectiva de cuotas y paquetes individuales por liga; no genera bundles. */
 public final class B5Panel extends JPanel {
     private static final long serialVersionUID=1L;
     private final JTextField intellijProject=new JTextField(48),java17=new JTextField(48);
@@ -26,6 +26,10 @@ public final class B5Panel extends JPanel {
     private final JTextField exportIds=new JTextField("1,2,3,4,5,18,28",20);
     private final JTextField publishedIds=new JTextField("1,2,3,4,5,18,28",20);
     private final JTextField current=new JTextField("2026/2027",16);
+    private static final String LEAGUES_ALL="Todas las ligas configuradas";
+    private static final String LEAGUES_SELECTED="Solo estas LS";
+    private final JComboBox<String> leagueScope=new JComboBox<String>(new String[]{LEAGUES_ALL,LEAGUES_SELECTED});
+    private final JTextField selectedLeagueIds=new JTextField("7",16);
     private static final String MODE_CURRENT="Temporada actual";
     private static final String MODE_CUSTOM="Seleccionar temporadas";
     private static final String MODE_ALL="Todas las temporadas";
@@ -69,11 +73,16 @@ public final class B5Panel extends JPanel {
         choices.add(new JLabel("Publicadas LS IDs:"));choices.add(publishedIds);
         choices.add(new JLabel("Current:"));choices.add(current);
         top.add(choices);
+        JPanel scopeRow=new JPanel(new FlowLayout(FlowLayout.LEFT,8,1));
+        scopeRow.add(new JLabel("Alcance B5:"));scopeRow.add(leagueScope);
+        scopeRow.add(new JLabel("LS IDs:"));scopeRow.add(selectedLeagueIds);
+        top.add(scopeRow);
+        top.add(new JLabel("Modo selectivo: solo Exporter y ZIP individuales de esas LS; no se generan bundles ni se modifican las listas maestras."));
         JPanel seasonRow=new JPanel(new FlowLayout(FlowLayout.LEFT,8,1));
         seasonRow.add(new JLabel("Temporadas Exporter:"));seasonRow.add(exportSeasonMode);
         seasonRow.add(new JLabel("Seleccion manual:"));seasonRow.add(exportSeasonSelection);
         top.add(seasonRow);
-        top.add(new JLabel("Exporter: por defecto solo temporada(s) de Current, UPDATE y BOTH. Packager: historico completo + Current."));
+        top.add(new JLabel("Exporter y Packager son independientes: Packager reutiliza los ZIP por temporada existentes, tras archivo B5.1 y simulacion."));
         JPanel action1=new JPanel(new FlowLayout(FlowLayout.LEFT,5,2));
         action1.add(check);action1.add(previewArchive);action1.add(makeArchive);action1.add(previewExport);action1.add(makeExport);
         JPanel action2=new JPanel(new FlowLayout(FlowLayout.LEFT,5,2));
@@ -92,12 +101,17 @@ public final class B5Panel extends JPanel {
         previewPackage.addActionListener(e->runJava("packager",false));
         makePackage.addActionListener(e->runJava("packager",true));
         stop.addActionListener(e->stop());
+        leagueScope.addActionListener(e->{
+            selectedLeagueIds.setEnabled(isSelective());
+            clearApprovals();save();
+        });
         exportSeasonMode.addActionListener(e->{
             exportSeasonSelection.setEnabled(MODE_CUSTOM.equals(exportSeasonMode.getSelectedItem()));
             clearApprovals();save();
         });
         load();
         exportSeasonSelection.setEnabled(MODE_CUSTOM.equals(exportSeasonMode.getSelectedItem()));
+        selectedLeagueIds.setEnabled(isSelective());
         javax.swing.event.DocumentListener invalidate=new javax.swing.event.DocumentListener(){
             public void insertUpdate(javax.swing.event.DocumentEvent e){updateButtons();}
             public void removeUpdate(javax.swing.event.DocumentEvent e){updateButtons();}
@@ -106,6 +120,8 @@ public final class B5Panel extends JPanel {
         exportSeasonSelection.getDocument().addDocumentListener(invalidate);
         current.getDocument().addDocumentListener(invalidate);
         exportIds.getDocument().addDocumentListener(invalidate);
+        publishedIds.getDocument().addDocumentListener(invalidate);
+        selectedLeagueIds.getDocument().addDocumentListener(invalidate);
         updateButtons();
     }
 
@@ -140,13 +156,11 @@ public final class B5Panel extends JPanel {
         String activity=ownBusy?"Hay un proceso B5 en ejecución.":"Hay otro proceso en Manager en ejecución.";
         String expKey=exportKey(), pkgKey=packageKey(), arcKey=archiveKey();
         boolean expReady=!exporterPreview.isEmpty()&&exporterPreview.equals(expKey);
-        boolean expDone=exporterDone.equals(expKey);
         boolean pkgReady=!packagerPreview.isEmpty()&&packagerPreview.equals(pkgKey);
         boolean archived=!archiveConfirmed.isEmpty()&&archiveConfirmed.equals(arcKey);
         String expWhy=exporterPreview.isEmpty()?"Falta ejecutar 4. Simular Exporter.":
                 !expReady?"Los parametros cambiaron: repite 4. Simular Exporter.":"";
         String pkgWhy= !archived?"Falta 3. Guardar versiones anteriores para esta version de los ZIP.":
-                !expDone?"Falta 5. Ejecutar Exporter con la configuracion actual.":
                 !pkgReady?"Falta 6. Simular Packager con los archivos y parametros actuales.":"";
         ManagerUiSupport.gate(check,enable,activity);
         ManagerUiSupport.gate(previewArchive,enable,activity);
@@ -163,9 +177,42 @@ public final class B5Panel extends JPanel {
     private void clearApprovals(){exporterPreview="";exporterDone="";packagerPreview="";archiveConfirmed="";updateButtons();}
     private void warn(String msg){JOptionPane.showMessageDialog(this,msg,"TotalCorner Manager B5",JOptionPane.WARNING_MESSAGE);summary.setText(msg);}
     private static boolean empty(String str){return str==null||str.trim().isEmpty();}
+    private boolean isSelective(){return LEAGUES_SELECTED.equals(leagueScope.getSelectedItem());}
+    private Set<Integer> selectedExportIds(){
+        Set<Integer> all=ids(exportIds.getText());
+        if(!isSelective())return all;
+        Set<Integer> selected=ids(selectedLeagueIds.getText());
+        if(!all.containsAll(selected))throw new IllegalArgumentException("Las LS seleccionadas deben estar en Exporter LS IDs: "+selected);
+        return selected;
+    }
+    private Set<Integer> selectedPublishedIds(){
+        Set<Integer> all=ids(publishedIds.getText());
+        if(!isSelective())return all;
+        Set<Integer> selected=ids(selectedLeagueIds.getText());
+        if(!all.containsAll(selected))throw new IllegalArgumentException("Las LS seleccionadas deben estar en Publicadas LS IDs: "+selected);
+        return selected;
+    }
+    /** B5.1 archiva solo ZIP individuales del alcance elegido, sin bundles antiguos. */
+    private Set<String> archiveNames() throws IOException {
+        Set<Integer> selected=selectedPublishedIds();
+        Set<String> names=new LinkedHashSet<String>();
+        Path source=path(exports);
+        if(Files.isDirectory(source))try(DirectoryStream<Path> dirs=Files.newDirectoryStream(source)){
+            for(Path d:dirs)if(Files.isDirectory(d)) {
+                java.util.regex.Matcher m=Pattern.compile("^(\\d+)_(.+)$").matcher(d.getFileName().toString());
+                if(m.matches()&&selected.contains(Integer.valueOf(m.group(1)))){
+                    int lsId=Integer.parseInt(m.group(1));
+                    names.add(CommercialPackageNames.zip(lsId,m.group(2),"Historical"));
+                    names.add(CommercialPackageNames.zip(lsId,m.group(2),"Current"));
+                }
+            }
+        }
+        return names;
+    }
     private Path path(JTextField field){return Paths.get(field.getText().trim()).toAbsolutePath().normalize();}
     private String exportKey(){
-        return exportIds.getText().trim()+"|"+exports.getText().trim()+"|"+
+        return leagueScope.getSelectedItem()+"|"+selectedLeagueIds.getText().trim()+"|"+
+                exportIds.getText().trim()+"|"+exports.getText().trim()+"|"+
                 intellijProject.getText().trim()+"|"+java17.getText().trim()+"|"+
                 exportSeasonMode.getSelectedItem()+"|"+
                 (MODE_CUSTOM.equals(exportSeasonMode.getSelectedItem())?exportSeasonSelection.getText().trim():current.getText().trim());
@@ -181,18 +228,26 @@ public final class B5Panel extends JPanel {
         return result.toString();
     }
     private String packageKey(){
-        try{return publishedIds.getText().trim()+"|"+current.getText().trim()+"|"+exports.getText().trim()+"|"+commercial.getText().trim()+"|"+sourcesKey();}
+        try{return leagueScope.getSelectedItem()+"|"+selectedLeagueIds.getText().trim()+"|"+
+                publishedIds.getText().trim()+"|"+current.getText().trim()+"|"+exports.getText().trim()+"|"+commercial.getText().trim()+"|"+sourcesKey();}
         catch(Exception ex){return "NOT_READY";}
     }
-    private String archiveKey(){try{return B5ArchiveRunner.stateKey(path(commercial))+"|"+archive.getText().trim();}catch(Exception ex){return "NOT_READY";}}
+    private String archiveKey(){try{return B5ArchiveRunner.stateKey(path(commercial),archiveNames())+"|"+
+                archive.getText().trim()+"|"+leagueScope.getSelectedItem()+"|"+selectedLeagueIds.getText().trim();}
+        catch(Exception ex){return "NOT_READY";}}
     private String sourcesKey()throws IOException{
         Path p=path(exports);if(!Files.isDirectory(p))return "NO_SOURCE";
         // Detecta si Exporter ha cambiado los ZIP entre la simulacion y la ejecucion.
         StringBuilder b=new StringBuilder();
+        final Set<Integer> subset=selectedPublishedIds();
         try(DirectoryStream<Path> dirs=Files.newDirectoryStream(p)){
             List<Path> all=new ArrayList<Path>();
-            for(Path dir:dirs)if(Files.isDirectory(dir)&&dir.getFileName().toString().matches("\\d+_.+"))
+            for(Path dir:dirs)if(Files.isDirectory(dir)){
+                Matcher m=Pattern.compile("^(\\d+)_.+$").matcher(dir.getFileName().toString());
+                if(!m.matches())continue;
+                if(subset!=null&&!subset.contains(Integer.valueOf(m.group(1))))continue;
                 try(DirectoryStream<Path> zip=Files.newDirectoryStream(dir,"*.zip")) {for(Path f:zip)all.add(f);}
+            }
             all.sort(Comparator.comparing(Path::toString));
             for(Path file:all)b.append(file.toString()).append(':').append(Files.size(file)).append(':').append(Files.getLastModifiedTime(file).toMillis()).append('|');
         }
@@ -206,7 +261,6 @@ public final class B5Panel extends JPanel {
             String s=token.trim();if(!s.matches("[0-9]+"))throw new IllegalArgumentException("ID Footiqo incorrecto: "+s);
             if(!out.add(Integer.parseInt(s)))throw new IllegalArgumentException("ID Footiqo repetido: "+s);
         }
-        if(out.size()>100)throw new IllegalArgumentException("Demasiadas ligas publicadas");
         return out;
     }
     private static Set<String> seasons(String input){
@@ -251,6 +305,7 @@ public final class B5Panel extends JPanel {
         if(!toExport.containsAll(sell))throw new IOException("Las ligas publicadas deben estar incluidas en Exporter (IDs Footiqo)");
         seasons(current.getText());
         exporterSeasonsArg();
+        selectedExportIds();selectedPublishedIds();
         Path exec=path(java17);
         if(!Files.isRegularFile(exec))throw new IOException("Selecciona Java 17 (java.exe)");
         Process p=new ProcessBuilder(exec.toString(),"-version").redirectErrorStream(true).start();
@@ -265,7 +320,7 @@ public final class B5Panel extends JPanel {
     private void preflight(){
         if(ownBusy||managerBusy.get())return;
         try{verify();save();console.append("VERIFICACION B5 OK: Java 17, JAR empaquetado, dos clases disponibles, IDs y rutas.\n");
-            summary.setText("Configuracion B5 valida. Siguiente: simular archivo B5.1, guardar versiones, simular Exporter.");
+            summary.setText("Configuracion B5 valida. Para solo Packager: guardar versiones B5.1, simular Packager y ejecutar Packager.");
         }catch(Exception ex){warn("Verificacion B5: "+ex.getMessage());}updateButtons();
     }
     private void startBusy(){
@@ -276,8 +331,10 @@ public final class B5Panel extends JPanel {
     }
     private void archive(final boolean doCopy){
         if(ownBusy||managerBusy.get())return;
-        final Path source,target;
-        try{ids(publishedIds.getText());source=path(commercial);target=path(archive);if(!Files.isDirectory(source))throw new IOException("Carpeta comercial inexistente");save();}
+        final Path source,target;final Set<String> names;
+        try{ids(publishedIds.getText());selectedPublishedIds();source=path(commercial);target=path(archive);
+            names=archiveNames();
+            if(!Files.isDirectory(source))throw new IOException("Carpeta comercial inexistente");save();}
         catch(Exception ex){warn(ex.getMessage());return;}
         if(doCopy) {
             int answer=JOptionPane.showConfirmDialog(this,"B5.1 copiara versiones comerciales modificadas a:\n"+target+"\nNo borrara ni sustituira originales. ¿Continuar?", "Guardar historico",JOptionPane.YES_NO_OPTION);
@@ -289,7 +346,7 @@ public final class B5Panel extends JPanel {
         new SwingWorker<String,String>(){
             @Override protected String doInBackground(){
                 try {
-                    B5ArchiveRunner.Result r=B5ArchiveRunner.run(source,target,doCopy,message->publish(message));
+                    B5ArchiveRunner.Result r=B5ArchiveRunner.run(source,target,doCopy,message->publish(message),names);
                     return r.summary();
                 }catch(Exception ex){return "ERROR ARCHIVO B5.1: "+ex.getMessage();}
             }
@@ -301,85 +358,121 @@ public final class B5Panel extends JPanel {
             }
         }.execute();
     }
+    private static List<String> javaCommand(Path java,Path jar,String main) {
+        List<String> cmd=new ArrayList<String>();
+        cmd.add(java.toString());cmd.add("-Dfile.encoding=UTF-8");cmd.add("-cp");cmd.add(jar.toString());cmd.add(main);
+        return cmd;
+    }
+    private static final class Launch {
+        final String name;final List<String> cmd;final int expected;
+        Launch(String name,List<String> cmd,int expected){this.name=name;this.cmd=cmd;this.expected=expected;}
+    }
+    private static final class ExecutionStats {
+        int created=-1,unchanged=-1,planned=-1,packages=-1;
+        boolean finished,failed;
+    }
+    private ExecutionStats executeLaunch(Launch launch,boolean execute,Path dir,BufferedWriter writer) throws Exception {
+        writer.write("=== "+launch.name+" ===");writer.newLine();writer.flush();
+        List<String> cmd=launch.cmd;
+        ProcessBuilder pb=new ProcessBuilder(cmd);pb.directory(dir.toFile());pb.redirectErrorStream(true);
+        pb.environment().remove("TOTALCORNER_API_TOKEN");
+        Process p=pb.start();child=p;
+        ExecutionStats stats=new ExecutionStats();
+        Pattern metrics=Pattern.compile("Finished\\. created=(\\d+) unchanged=(\\d+) planned=(\\d+)");
+        Pattern count=Pattern.compile("packages=(\\d+)");
+        try(BufferedReader read=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))) {
+            String line;while((line=read.readLine())!=null){
+                writer.write(line);writer.newLine();
+                // SwingWorker.publish es protegido: el callback mantiene la salida en EDT.
+                logLine.accept(line);
+                if(line.startsWith("Finished."))stats.finished=true;
+                if(line.startsWith("EXPORT FAILED")||line.startsWith("PACKAGER FAILED")||line.startsWith("Exception in thread"))stats.failed=true;
+                Matcher m=metrics.matcher(line);if(m.find()){
+                    stats.created=Integer.parseInt(m.group(1));stats.unchanged=Integer.parseInt(m.group(2));stats.planned=Integer.parseInt(m.group(3));}
+                Matcher c=count.matcher(line);if(c.find())stats.packages=Integer.parseInt(c.group(1));
+            }
+        }
+        int exit=p.waitFor();child=null;
+        writer.flush();
+        if(cancelled)throw new IOException("B5 INTERRUMPIDO: revisar archivos antes de reintentar");
+        if(exit!=0||stats.failed||!stats.finished)throw new IOException(launch.name+" no confirmado (codigo "+exit+")");
+        if(launch.expected>=0){
+            if(stats.packages!=launch.expected||stats.created+stats.unchanged+stats.planned!=launch.expected ||
+                    (execute&&stats.planned!=0))
+                throw new IOException(launch.name+" devolvio "+stats.packages+" paquetes; esperados "+launch.expected);
+        }
+        return stats;
+    }
+    private transient Consumer<String> logLine=message -> {};
     private void runJava(final String stage,final boolean execute){
         if(ownBusy||managerBusy.get())return;
-        final List<String> cmd=new ArrayList<String>();final Path dir,log;
+        final List<Launch> launches=new ArrayList<Launch>();final Path dir,log,exportDir,commercialDir;
+        final Set<String> currentSet;
         final String key=stage.equals("exporter")?exportKey():packageKey();
+        final boolean selective=isSelective();
+        final Set<Integer> target;
         try {
             verify();
+            target=stage.equals("exporter")?selectedExportIds():selectedPublishedIds();
             if(stage.equals("exporter")&&empty(System.getenv("TC_DB_URL")))throw new IOException("Falta TC_DB_URL en el entorno de Eclipse/Manager");
             if(stage.equals("exporter")&&empty(System.getenv("TC_DB_USER")))throw new IOException("Falta TC_DB_USER en el entorno de Eclipse/Manager");
             if(stage.equals("exporter")&&empty(System.getenv("TC_DB_PASSWORD")))throw new IOException("Falta TC_DB_PASSWORD en el entorno de Eclipse/Manager");
             if(execute&&stage.equals("exporter")&&!key.equals(exporterPreview))throw new IOException("Primero simula Exporter con los mismos parametros");
             if(execute&&stage.equals("packager")){
-                if(!exporterDone.equals(exportKey()))throw new IOException("Primero ejecuta Exporter en esta sesion");
-                if(!key.equals(packagerPreview))throw new IOException("Primero simula Packager despues de Exporter");
+                if(!key.equals(packagerPreview))throw new IOException("Primero simula Packager con los ZIP por temporada actuales");
                 if(!archiveKey().equals(archiveConfirmed))throw new IOException("Primero archiva los ZIP comerciales actuales (B5.1)");
             }
-            dir=path(intellijProject);
-            cmd.add(path(java17).toString());cmd.add("-Dfile.encoding=UTF-8");cmd.add("-cp");cmd.add(compiledJar().toString());
+            dir=path(intellijProject);exportDir=path(exports);commercialDir=path(commercial);
+            currentSet=seasons(current.getText());
+            Path jar=compiledJar();Path java=path(java17);
             if(stage.equals("exporter")){
-                cmd.add("HistoricalOddsExporter");cmd.add("--league-ids="+join(ids(exportIds.getText())));
-                cmd.add("--seasons="+exporterSeasonsArg());cmd.add("--mode=UPDATE");cmd.add("--format=BOTH");cmd.add("--output-dir="+path(exports));
+                List<String> cmd=javaCommand(java,jar,"HistoricalOddsExporter");
+                cmd.add("--league-ids="+join(target));
+                cmd.add("--seasons="+exporterSeasonsArg());cmd.add("--mode=UPDATE");cmd.add("--format=BOTH");cmd.add("--output-dir="+exportDir);
+                if(execute)cmd.add("--execute");
+                launches.add(new Launch("Exporter "+join(target),cmd,-1));
             }else{
-                cmd.add("HistoricalOddsPackager");cmd.add("--league-ids="+join(ids(publishedIds.getText())));
-                cmd.add("--current-seasons="+current.getText().trim());cmd.add("--mode=UPDATE");
-                cmd.add("--bundle-selected");cmd.add("--source-dir="+path(exports));cmd.add("--output-dir="+path(commercial));
+                List<String> cmd=javaCommand(java,jar,"HistoricalOddsPackager");
+                cmd.add("--league-ids="+join(target));cmd.add("--current-seasons="+current.getText().trim());cmd.add("--mode=UPDATE");
+                cmd.add("--source-dir="+exportDir);cmd.add("--output-dir="+commercialDir);
+                if(execute)cmd.add("--execute");
+                launches.add(new Launch("ZIP individuales "+join(target)+" (sin bundle)",cmd,2*target.size()));
             }
-            if(execute)cmd.add("--execute");
             Path logs=dir.resolve("target").resolve("totalcorner-manager-logs");Files.createDirectories(logs);
             log=logs.resolve("B5-"+stage+"-"+(execute?"execute":"simulate")+"-"+LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))+".log");
             if(execute){
+                String affected=selective?"SOLO las LS "+join(target):"todas las LS publicadas";
                 int reply=JOptionPane.showConfirmDialog(this,(stage.equals("exporter")?
                     "B5 Exporter actualizara ZIP por liga/temporada en:\n"+path(exports):
                     "B5 Packager sustituira ZIP comerciales modificados en:\n"+path(commercial))+
-                    "\nSeleccion Footiqo: "+(stage.equals("exporter")?exportIds.getText():publishedIds.getText())+
-                    (stage.equals("exporter")?"\nTemporadas Exporter: "+exporterSeasonsArg():"\nCurrent comercial: "+current.getText().trim())+
+                    "\nAlcance: "+affected+
+                    (stage.equals("exporter")?"\nTemporadas Exporter: "+exporterSeasonsArg():
+                       "\nSolo ZIP individuales. Los bundles existentes no se modifican.")+
                     "\nModo UPDATE, sin subir a la web. ¿Ejecutar?", "Confirmar B5",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE);
                 if(reply!=JOptionPane.YES_OPTION)return;
             }
             save();
         }catch(Exception ex){warn(ex.getMessage());return;}
         console.setText("=== B5 "+stage.toUpperCase(Locale.ROOT)+" "+(execute?"EJECUCION":"SIMULACION")+" ===\n");
-        append("Java 17: "+java17.getText()+"\nProyecto: "+dir+"\nRegistro: "+log);
-        if(stage.equals("exporter"))for(String arg:cmd)if(arg.startsWith("--seasons="))append("Filtro Exporter: "+arg);
+        append("Alcance: "+(selective?"LS "+join(target):"TODAS")+" | Solo ZIP individuales\nRegistro: "+log);
         summary.setText("Procesando B5 "+stage+"; no cerrar la aplicacion hasta finalizar.");
         startBusy();
         new SwingWorker<String,String>() {
             @Override protected String doInBackground(){
-                boolean finished=false;boolean failed=false;int packages=-1,created=-1,unchanged=-1,planned=-1;
                 try(BufferedWriter writer=Files.newBufferedWriter(log,StandardCharsets.UTF_8)){
-                    ProcessBuilder pb=new ProcessBuilder(cmd);pb.directory(dir.toFile());pb.redirectErrorStream(true);
-                    pb.environment().remove("TOTALCORNER_API_TOKEN");
-                    Process p=pb.start();child=p;
-                    Pattern metrics=Pattern.compile("Finished\\. created=(\\d+) unchanged=(\\d+) planned=(\\d+)");
-                    Pattern count=Pattern.compile("packages=(\\d+)");
-                    try(BufferedReader read=new BufferedReader(new InputStreamReader(p.getInputStream(),StandardCharsets.UTF_8))){
-                        String line;while((line=read.readLine())!=null){
-                            writer.write(line);writer.newLine();publish(line);
-                            if(line.startsWith("Finished."))finished=true;
-                            if(line.startsWith("EXPORT FAILED")||line.startsWith("PACKAGER FAILED")||line.startsWith("Exception in thread"))failed=true;
-                            Matcher m=metrics.matcher(line);if(m.find()){
-                                created=Integer.parseInt(m.group(1));unchanged=Integer.parseInt(m.group(2));planned=Integer.parseInt(m.group(3));}
-                            Matcher c=count.matcher(line);if(c.find())packages=Integer.parseInt(c.group(1));
-                        }
+                    logLine=message->publish(message);
+                    for(Launch run:launches){
+                        publish("=== "+run.name+" ===");
+                        executeLaunch(run,execute,dir,writer);
                     }
-                    int exit=p.waitFor();
-                    if(cancelled)return "B5 INTERRUMPIDO: no declarar etapas terminadas; revisar archivos y repetir simulacion";
-                    if(exit!=0||failed||!finished)return "ERROR B5 "+stage+": no confirmado (codigo "+exit+"). Revisar "+log;
-                    if(stage.equals("packager")) {
-                        int expected=2*ids(publishedIds.getText()).size()+2;
-                        if(packages!=expected||created+unchanged+planned!=packages||
-                            (execute&&planned!=0))return "ERROR B5 Packager: paquetes inesperados (esperados="+expected+", recibidos="+packages+"). Revisar el log";
-                        if(execute) {
-                            String verify=B5PackageVerifier.verify(path(exports),path(commercial),ids(publishedIds.getText()),seasons(current.getText()));
-                            publish(verify);
-                        }
+                    if(execute&&stage.equals("packager")){
+                        publish(B5PackageVerifier.verifyIndividual(exportDir,commercialDir,target,currentSet));
                     }
                     return (execute?"CONFIRMADO":"SIMULACION OK")+" B5 "+stage.toUpperCase(Locale.ROOT)+". "+
                         (stage.equals("exporter")?(execute?"ZIP temporadas revisados":"Sin modificar ZIP"):
-                            (execute?"Bundles verificados, ZIP locales preparados":"Sin crear paquetes"));
-                }catch(Exception ex){return "ERROR B5 "+stage+": "+ex.getMessage();}finally{child=null;}
+                            (execute?"ZIP comerciales del alcance verificados":"Sin crear paquetes"));
+                }catch(Exception ex){return "ERROR B5 "+stage+": "+ex.getMessage()+". Revisar "+log;}
+                finally{child=null;logLine=message->{};}
             }
             @Override protected void process(List<String> lines){for(String s:lines)append(s);}
             @Override protected void done(){
@@ -389,7 +482,7 @@ public final class B5Panel extends JPanel {
                 if(result.startsWith("CONFIRMADO B5 EXPORTER")){exporterDone=key;exporterPreview="";packagerPreview="";}
                 if(result.startsWith("SIMULACION OK B5 PACKAGER"))packagerPreview=key;
                 if(result.startsWith("CONFIRMADO B5 PACKAGER")){packagerPreview="";archiveConfirmed="";
-                    summary.setText("B5 COMPLETADO: ZIP comerciales verificados. Siguiente: pestaña 9 B6 Coverage publico.");}
+                    summary.setText("B5 COMPLETADO: ZIP del alcance verificados. Siguiente: B6 Coverage publico.");}
                 if(result.startsWith("CONFIRMADO B5 PACKAGER"))onCompletion.accept(result);
                 finishBusy();
             }
@@ -409,6 +502,9 @@ public final class B5Panel extends JPanel {
             archive.setText(p.getProperty("archive",archive.getText()));exportIds.setText(p.getProperty("exportIds",exportIds.getText()));
             publishedIds.setText(p.getProperty("publishedIds",publishedIds.getText()));current.setText(p.getProperty("current",current.getText()));
             exportSeasonSelection.setText(p.getProperty("exportSeasons",exportSeasonSelection.getText()));
+            selectedLeagueIds.setText(p.getProperty("selectedLeagueIds",selectedLeagueIds.getText()));
+            String scope=p.getProperty("leagueScope",LEAGUES_ALL);
+            leagueScope.setSelectedItem(LEAGUES_SELECTED.equals(scope)?LEAGUES_SELECTED:LEAGUES_ALL);
             String savedMode=p.getProperty("exportSeasonMode",MODE_CURRENT);
             exportSeasonMode.setSelectedItem(Arrays.asList(MODE_CURRENT,MODE_CUSTOM,MODE_ALL).contains(savedMode)?savedMode:MODE_CURRENT);
         }catch(Exception ignored){}initializeProject();
@@ -420,6 +516,8 @@ public final class B5Panel extends JPanel {
         p.setProperty("publishedIds",publishedIds.getText().trim());p.setProperty("current",current.getText().trim());
         p.setProperty("exportSeasonMode",String.valueOf(exportSeasonMode.getSelectedItem()));
         p.setProperty("exportSeasons",exportSeasonSelection.getText().trim());
+        p.setProperty("leagueScope",String.valueOf(leagueScope.getSelectedItem()));
+        p.setProperty("selectedLeagueIds",selectedLeagueIds.getText().trim());
         try(OutputStream out=Files.newOutputStream(settingsFile())){p.store(out,"TotalCorner Manager B5 rutas e IDs de Footiqo - no contiene contrasenas");}
         catch(Exception e){summary.setText("Aviso: no se han guardado preferencias B5: "+e.getMessage());}
     }

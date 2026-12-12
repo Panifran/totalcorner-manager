@@ -120,6 +120,7 @@ public final class Block2SimplePanel extends JPanel {
         if(status.startsWith("PENDIENTE B3/B4")||status.startsWith("PENDIENTE B3"))return 65;
         if(status.startsWith("REINTENTO API")||status.startsWith("B3 ")||status.startsWith("SIN PRESUPUESTO")||status.startsWith("REVISAR PRESUPUESTO"))return 60;
         if(status.startsWith("REVISAR ENLACES")||status.startsWith("REVISAR MAPPING"))return 50;
+        if(status.startsWith("REVISAR TEMPORADA"))return 45;
         if(status.startsWith("ALERTA TEMPORADA"))return 40;
         if(status.startsWith("REVISAR CANDIDATOS"))return 30;
         return 0;
@@ -210,12 +211,18 @@ public final class Block2SimplePanel extends JPanel {
                         for(int idx=0;idx<targets.size();idx++){
                             Choice l=targets.get(idx);if(cancelled)break;
                             Result r=new Result(l);
-                            String[] seasonData=season.get(l.ls);
-                            if(seasonData!=null){
+                             String[] seasonData=season.get(l.ls+"|"+l.id);
+                             if(mode==0 && seasonData==null){
+                                r.season="No comprobada";
+                                 issue(r,"REVISAR TEMPORADA","Falta SEASON_TC_RESULT para TC "+l.id);
+                             } else if(seasonData!=null){
                                 r.season="TC "+seasonData[0]+" / LS "+seasonData[1];
-                                if("ALERTA".equals(seasonData[2])){r.status="ALERTA TEMPORADA";
-                                    r.detail="TC y temporada actual LS no coinciden";}
-                                else if("NO_COMPROBADO".equals(seasonData[2]))r.season="No comprobada";
+                                if("ALERTA".equals(seasonData[2])){
+                                     issue(r,"ALERTA TEMPORADA","TC "+l.id+": "+seasonData[3]);
+                                 } else if("NO_COMPROBADO".equals(seasonData[2])){
+                                     r.season="No comprobada";
+                                     issue(r,"REVISAR TEMPORADA","TC "+l.id+": "+seasonData[3]);
+                                 }
                             }
                             publish("\n===== " +l+" ["+(idx+1)+"/"+targets.size()+"] =====");
                             try {
@@ -282,13 +289,15 @@ public final class Block2SimplePanel extends JPanel {
                 start.setEnabled(true);stop.setEnabled(false);scope.setEnabled(operation.getSelectedIndex()!=2);operation.setEnabled(true);
                 repeatToday.setEnabled(operation.getSelectedIndex()==0);
             }
-            /** Temporada: una consulta por liga LS y cualquiera de sus asociaciones TC, con cache diaria. */
+            /** Temporadas: comprobacion individual de cada TC activo, con cache diaria por LS+TC. */
             private Map<String,String[]> seasons(List<Choice> targets,Path dir,Path exe,String cp,
-                                                 BufferedWriter out,Consumer<String> events)throws Exception{
+                                                  BufferedWriter out,Consumer<String> events)throws Exception{
                 LinkedHashMap<String,LinkedHashSet<String>> lsToTc=new LinkedHashMap<String,LinkedHashSet<String>>();
-                for(Choice c:targets)lsToTc.putIfAbsent(c.ls,new LinkedHashSet<String>());
-                for(LeagueMappingRegistry.Association a:LeagueMappingRegistry.load().values())
-                    if(lsToTc.containsKey(a.lsId))lsToTc.get(a.lsId).add(a.tcId);
+                // Solo los TC que efectivamente se van a actualizar en esta ejecucion.
+                for(Choice c:targets){
+                    lsToTc.putIfAbsent(c.ls,new LinkedHashSet<String>());
+                    lsToTc.get(c.ls).add(c.id);
+                }
                 StringJoiner params=new StringJoiner(",");
                 for(Map.Entry<String,LinkedHashSet<String>> e:lsToTc.entrySet()){
                     if(e.getValue().isEmpty())continue;
@@ -301,9 +310,9 @@ public final class Block2SimplePanel extends JPanel {
                     Run call=process(dir,exe,cp,"com.footiqo.totalcorner.SeasonChangeAlertRunner",
                             opts("--pairs="+params.toString()),out,events,true);
                     for(String line:call.output){
-                        if(!line.startsWith("SEASON_RESULT|"))continue;
+                        if(!line.startsWith("SEASON_TC_RESULT|"))continue;
                         String[] f=line.split("\\|",-1);
-                        if(f.length>=7)result.put(f[1],new String[]{f[3],f[4],f[5]});
+                        if(f.length>=7)result.put(f[1]+"|"+f[2],new String[]{f[3],f[4],f[5],f[6]});
                     }
                     if(call.failed || !call.has("SEASON_CHECK_FINISHED"))
                         events.accept("AVISO: no se pudo terminar la comprobacion de temporadas.");
@@ -326,7 +335,7 @@ public final class Block2SimplePanel extends JPanel {
                     while((line=r.readLine())!=null){
                         out.write(line);out.newLine();
                         if(result.output.size()<10000)result.output.add(line);
-                        if(line.startsWith("B12_EQUIVALENCIA_TC")||line.startsWith("B12_EQUIVALENCIAS_CSV")||line.startsWith("B12_REVISAR_PARTIDO")||line.startsWith("B12_REVISAR_EQUIPOS_CSV")||line.startsWith("B12_REVISAR_CSV_NO_GENERADO")||line.contains("ERROR")||line.contains("B12_AUTO_INCOMPLETO")||line.contains("INCOMPLETO")||line.startsWith("A61_RESULT")||line.startsWith("A61_MAPPING_CONFLICT")||line.startsWith("A62_APPLIED")||line.startsWith("B3_DONE")||line.startsWith("B3_QUEUE_SUMMARY")||line.startsWith("B3_QUEUE_ISSUE")||line.startsWith("B4_DONE")||line.startsWith("FIN ")||line.startsWith("Partidos elegibles")||line.startsWith("Peticiones realizadas")||line.startsWith("B12_AUTO_CUBIERTO")||line.startsWith("B12_AUTO_WINDOW")||line.startsWith("B12_AUTO_ALERTA")||line.startsWith("HTTP 429")||line.startsWith("  AVISO_FECHA_TC_LS"))events.accept(line);
+                        if(line.startsWith("SEASON_TC_RESULT|")||line.startsWith("SEASON_RESULT|")||line.startsWith("SEASON_CANDIDATE_ERROR|")||line.startsWith("B12_EQUIVALENCIA_TC")||line.startsWith("B12_EQUIVALENCIAS_CSV")||line.startsWith("B12_REVISAR_PARTIDO")||line.startsWith("B12_REVISAR_EQUIPOS_CSV")||line.startsWith("B12_REVISAR_CSV_NO_GENERADO")||line.contains("ERROR")||line.contains("B12_AUTO_INCOMPLETO")||line.contains("INCOMPLETO")||line.startsWith("A61_RESULT")||line.startsWith("A61_MAPPING_CONFLICT")||line.startsWith("A62_APPLIED")||line.startsWith("B3_DONE")||line.startsWith("B3_QUEUE_SUMMARY")||line.startsWith("B3_QUEUE_ISSUE")||line.startsWith("B4_DONE")||line.startsWith("FIN ")||line.startsWith("Partidos elegibles")||line.startsWith("Peticiones realizadas")||line.startsWith("B12_AUTO_CUBIERTO")||line.startsWith("B12_AUTO_WINDOW")||line.startsWith("B12_AUTO_ALERTA")||line.startsWith("HTTP 429")||line.startsWith("  AVISO_FECHA_TC_LS"))events.accept(line);
                         if(line.contains("ERROR") || line.contains(" FAILED") || line.startsWith("Exception in thread") ||
                                 line.startsWith("B12_AUTO_INCOMPLETO") || line.startsWith("STOP:")){
                             result.failed=true;result.reason=line;
@@ -545,7 +554,7 @@ public final class Block2SimplePanel extends JPanel {
                 if(exp.failed||!exp.has("Finished."))throw new IOException("Exporter no termino correctamente: "+exp.reason);
                 Run pack=process(p,j,javaCp,"HistoricalOddsPackager",
                     opts("--league-ids="+published,"--current-seasons="+current,
-                         "--mode=UPDATE","--bundle-selected","--source-dir="+output,
+                         "--mode=UPDATE","--source-dir="+output,
                          "--output-dir="+commercialDir,"--execute"),out,events,false);
                 if(pack.failed||!pack.has("Finished."))throw new IOException("Packager no termino correctamente: "+pack.reason);
                 // Coverage comercial: producir REVISION, verificarla y requerir aprobacion antes de publicar.

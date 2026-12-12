@@ -159,9 +159,9 @@ public final class B7PublishPanel extends JPanel {
             }
             if(slug==null)throw new IOException("No encuentro carpeta Exporter para LS "+id+" (esperada "+id+"_<slug>) en "+exports);
             for(String type:new String[]{"Current","Historical"}){
-                String key=slug+"_"+type;
+                String key=CommercialPackageNames.stem(id,slug)+"_"+type;
                 if(result.put(key,String.valueOf(id))!=null)
-                    throw new IOException("Slug duplicado entre ligas B5: "+slug);
+                    throw new IOException("Nombre comercial duplicado entre ligas B5: "+key);
             }
         }
         return result;
